@@ -1,0 +1,6 @@
+{
+  "name": "Puebla Editorial | Presentación y Landings",
+  "description": "Sitio web de presentación personalizable con 5 páginas de destino independientes en /puebla/landing1 a /puebla/landing5 y panel de edición en tiempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

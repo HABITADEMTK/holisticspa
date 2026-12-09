@@ -1,0 +1,6 @@
+{
+  "name": "Brenda Hernández - Plataforma Exclusiva & VIP Chat",
+  "description": "Plataforma oficial de contenido exclusivo, galerías fotográficas de alta costura, chat VIP en tiempo real con modelo híbrido humano/IA y gestión premium para Brenda Hernández.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

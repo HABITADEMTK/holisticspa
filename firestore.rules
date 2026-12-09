@@ -1,0 +1,175 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny Everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPageId(pageId) {
+      return isValidId(pageId)
+        && pageId.size() <= 32
+        && pageId.matches('^(home|puebla_landing[1-5])$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Exclusively restricted to the verified owner account
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'humanlabs002@gmail.com';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidSocialLinkItem(item) {
+      return item is map
+        && item.keys().hasAll(['name', 'label', 'url', 'platform'])
+        && item.keys().hasOnly(['name', 'label', 'url', 'platform'])
+        && item.name is string && item.name.size() <= 40
+        && item.label is string && item.label.size() <= 60
+        && item.url is string && item.url.size() <= 300
+        && item.platform is string && item.platform.size() <= 30;
+    }
+
+    function isValidGalleryPhotoItem(item) {
+      return item is map
+        && item.keys().hasAll(['url', 'caption'])
+        && item.keys().hasOnly(['url', 'caption'])
+        && item.url is string && item.url.size() <= 500
+        && item.caption is string && item.caption.size() <= 120;
+    }
+
+    function isValidPageConfig(data, pageId) {
+      return data.keys().hasAll([
+          'pageId', 'slug', 'seoTitle', 'navLabel', 'brandHeader', 'heroImage',
+          'issueTag', 'title', 'brandTag', 'loungeTag', 'subtitle',
+          'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
+          'secondaryLinkText', 'secondaryLinkUrl', 'footerNote',
+          'showSocialBar', 'socialLinks', 'showGallery', 'galleryTitle',
+          'galleryImages', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pageId', 'slug', 'seoTitle', 'navLabel', 'brandHeader', 'heroImage',
+          'issueTag', 'title', 'brandTag', 'loungeTag', 'subtitle',
+          'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
+          'secondaryLinkText', 'secondaryLinkUrl', 'footerNote',
+          'showSocialBar', 'socialLinks', 'showGallery', 'galleryTitle',
+          'galleryImages', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.pageId is string && data.pageId == pageId && isValidPageId(data.pageId)
+        && data.slug is string && data.slug.size() <= 40 && data.slug.matches('^(/|/puebla/landing[1-5])$')
+        && data.seoTitle is string && data.seoTitle.size() <= 120
+        && data.navLabel is string && data.navLabel.size() <= 32
+        && data.brandHeader is string && data.brandHeader.size() <= 60
+        && data.heroImage is string && data.heroImage.size() <= 500
+        && data.issueTag is string && data.issueTag.size() <= 80
+        && data.title is string && data.title.size() <= 120
+        && data.brandTag is string && data.brandTag.size() <= 60
+        && data.loungeTag is string && data.loungeTag.size() <= 80
+        && data.subtitle is string && data.subtitle.size() <= 600
+        && data.primaryBtnText is string && data.primaryBtnText.size() <= 60
+        && data.primaryBtnSub is string && data.primaryBtnSub.size() <= 100
+        && data.primaryBtnUrl is string && data.primaryBtnUrl.size() <= 300
+        && data.ctaStyle is string && data.ctaStyle.size() <= 20
+        && data.ctaStyle in ['whatsapp', 'amber', 'obsidian', 'telegram']
+        && data.secondaryLinkText is string && data.secondaryLinkText.size() <= 60
+        && data.secondaryLinkUrl is string && data.secondaryLinkUrl.size() <= 300
+        && data.footerNote is string && data.footerNote.size() <= 160
+        && data.showSocialBar is bool
+        && data.socialLinks is list && data.socialLinks.size() <= 8
+        && (data.socialLinks.size() == 0 || isValidSocialLinkItem(data.socialLinks[0]))
+        && data.showGallery is bool
+        && data.galleryTitle is string && data.galleryTitle.size() <= 80
+        && data.galleryImages is list && data.galleryImages.size() <= 12
+        && (data.galleryImages.size() == 0 || isValidGalleryPhotoItem(data.galleryImages[0]))
+        && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+        && data.uid is string && data.uid == adminUid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role is string && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /pages/{pageId} ---
+    match /pages/{pageId} {
+      allow get: if isValidPageId(pageId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidPageId(pageId)
+        && isValidPageConfig(incoming(), pageId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidPageId(pageId)
+        && isValidPageConfig(incoming(), pageId)
+        && incoming().pageId == existing().pageId
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'seoTitle', 'navLabel', 'brandHeader', 'heroImage', 'issueTag', 'title',
+            'brandTag', 'loungeTag', 'subtitle', 'primaryBtnText',
+            'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle', 'secondaryLinkText',
+            'secondaryLinkUrl', 'footerNote', 'showSocialBar', 'socialLinks',
+            'showGallery', 'galleryTitle', 'galleryImages', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidPageId(pageId)
+        && isAdmin();
+    }
+
+    // --- Collection: /admins/{adminUid} ---
+    match /admins/{adminUid} {
+      allow get: if isAdmin() && isValidId(adminUid);
+      allow list: if isAdmin() && resource.data.role == 'admin';
+
+      allow create: if isAdmin()
+        && isValidId(adminUid)
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(adminUid)
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+  }
+}

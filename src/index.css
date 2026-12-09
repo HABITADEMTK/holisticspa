@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    background-color: #0a0a0a;
+    color: #f5f5f5;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #0a0a0a;
+    color: #f5f5f5;
+  }
+}
+
+.font-display-editorial {
+  font-family: "Antonio", sans-serif;
+  text-wrap: balance;
+}
+
+.font-script-editorial {
+  font-family: "Caveat", cursive;
+}
+
+.font-sans-editorial {
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

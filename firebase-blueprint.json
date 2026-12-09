@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "PageConfig": {
+      "title": "PageConfig",
+      "description": "Customizable configuration for the presentation homepage and the five Puebla landing pages.",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^(home|puebla_landing[1-5])$",
+          "description": "Fixed identifier matching the Firestore document ID."
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^(/|/puebla/landing[1-5])$",
+          "description": "URL path for this page."
+        },
+        "seoTitle": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Browser tab title for SEO."
+        },
+        "navLabel": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Editable navigation menu label for this page (e.g. Landing 1)."
+        },
+        "brandHeader": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Single-line brand wordmark displayed in the top navigation bar."
+        },
+        "heroImage": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Cover photograph URL or uploaded asset path."
+        },
+        "issueTag": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Short editorial kicker line above the display headline."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Primary hero display headline."
+        },
+        "brandTag": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional expressive script accent text."
+        },
+        "loungeTag": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional secondary editorial descriptor."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Introductory editorial paragraph."
+        },
+        "primaryBtnText": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Primary call-to-action button label."
+        },
+        "primaryBtnSub": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Primary call-to-action supporting subtext."
+        },
+        "primaryBtnUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Destination URL for the primary call-to-action button."
+        },
+        "ctaStyle": {
+          "type": "string",
+          "enum": ["whatsapp", "amber", "obsidian", "telegram"],
+          "maxLength": 20,
+          "description": "Visual accent style for the primary button."
+        },
+        "secondaryLinkText": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional secondary link label in the footer."
+        },
+        "secondaryLinkUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional secondary link destination."
+        },
+        "footerNote": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Footer copyright or editorial attribution line."
+        },
+        "showSocialBar": {
+          "type": "boolean",
+          "description": "Whether to render the social links strip below the hero."
+        },
+        "socialLinks": {
+          "type": "array",
+          "description": "Bounded list of up to 8 social or direct contact links."
+        },
+        "showGallery": {
+          "type": "boolean",
+          "description": "Optional toggle to display a photo gallery section on this page."
+        },
+        "galleryTitle": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Editable heading for the optional photo gallery section."
+        },
+        "galleryImages": {
+          "type": "array",
+          "description": "Bounded list of up to 12 gallery photos ({ url, caption })."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the verified admin who last saved this page."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "pageId",
+        "slug",
+        "seoTitle",
+        "navLabel",
+        "brandHeader",
+        "heroImage",
+        "issueTag",
+        "title",
+        "brandTag",
+        "loungeTag",
+        "subtitle",
+        "primaryBtnText",
+        "primaryBtnSub",
+        "primaryBtnUrl",
+        "ctaStyle",
+        "secondaryLinkText",
+        "secondaryLinkUrl",
+        "footerNote",
+        "showSocialBar",
+        "socialLinks",
+        "showGallery",
+        "galleryTitle",
+        "galleryImages",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Verified email address of the administrator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 16,
+          "description": "Fixed administrator role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/pages/{pageId}": {
+      "schema": {
+        "$ref": "#/entities/PageConfig"
+      },
+      "description": "Publicly readable (single-doc get) editorial page configurations for home and puebla_landing1..5. Strictly admin-writable."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Private admin RBAC registry. Never publicly readable; only self-read or bootstrapped-admin managed."
+    }
+  }
+}
