@@ -10,24 +10,52 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
-const isProd = process.env.NODE_ENV === 'production';
+const isBundledServer = __filename.endsWith('.js');
+const isProd = process.env.NODE_ENV === 'production' || isBundledServer;
 
-// Allow up to 12MB JSON bodies for cover image uploads
+const rawPort = process.env.PORT;
+const isNamedPipe = Boolean(rawPort && Number.isNaN(Number(rawPort)));
+const PORT: string | number = rawPort ? (isNamedPipe ? rawPort : Number(rawPort)) : 3000;
+
+// Allow up to 12MB JSON bodies for cover & gallery image uploads
 app.use(express.json({ limit: '12mb' }));
 
-// Resolve uploads directory reliably in both dev and bundled dist/server.js
-function resolveUploadsDir(): string {
+function findDistPath(): string {
   const candidates = [
-    path.resolve(process.cwd(), 'public/uploads'),
-    path.resolve(__dirname, 'public/uploads'),
-    path.resolve(__dirname, '../public/uploads'),
+    __dirname,
+    path.resolve(__dirname, 'dist'),
+    path.resolve(process.cwd(), 'dist'),
+    path.resolve(__dirname, '../dist'),
   ];
   for (const dir of candidates) {
-    if (fs.existsSync(dir)) return dir;
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
   }
-  const target = candidates[0];
-  fs.mkdirSync(target, { recursive: true });
+  return path.resolve(process.cwd(), 'dist');
+}
+
+function findPublicPath(): string {
+  const candidates = [
+    path.resolve(process.cwd(), 'public'),
+    path.resolve(__dirname, 'public'),
+    path.resolve(__dirname, '../public'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) {
+      return dir;
+    }
+  }
+  return candidates[0];
+}
+
+function resolveUploadsDir(): string {
+  const target = path.join(findPublicPath(), 'uploads');
+  try {
+    fs.mkdirSync(target, { recursive: true });
+  } catch (err) {
+    console.warn('Could not pre-create uploads directory:', err);
+  }
   return target;
 }
 
@@ -41,7 +69,7 @@ const ALLOWED_MIME_EXTENSIONS: Record<string, string> = {
   'image/webp': '.webp',
 };
 
-// Direct cover image upload endpoint (used by the Admin Editor)
+// Direct cover & gallery image upload endpoint (used by the Admin Editor)
 app.post('/api/upload', (req, res) => {
   try {
     const { dataUrl, fileName } = req.body ?? {};
@@ -70,10 +98,11 @@ app.post('/api/upload', (req, res) => {
       return;
     }
 
-    const safeBase = String(fileName || 'cover')
-      .replace(/\.[^.]+$/, '')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 40) || 'cover';
+    const safeBase =
+      String(fileName || 'cover')
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 40) || 'cover';
 
     const finalName = `${safeBase}_${Date.now()}${ext}`;
     fs.mkdirSync(uploadsDir, { recursive: true });
@@ -87,7 +116,7 @@ app.post('/api/upload', (req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+  res.json({ ok: true, mode: isProd ? 'production' : 'development' });
 });
 
 async function setupFrontend() {
@@ -116,36 +145,42 @@ async function setupFrontend() {
       }
     });
   } else {
-    const distCandidates = [
-      path.resolve(process.cwd(), 'dist'),
-      path.resolve(__dirname, 'dist'),
-      path.resolve(__dirname),
-    ];
-    const distPath =
-      distCandidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) ||
-      distCandidates[0];
+    const distPath = findDistPath();
+    const publicPath = findPublicPath();
 
     app.use(express.static(distPath, { maxAge: '1d' }));
+    if (fs.existsSync(publicPath)) {
+      app.use(express.static(publicPath, { maxAge: '1d' }));
+    }
 
     app.get('*', (req, res) => {
       if (req.path.startsWith('/api/')) {
         res.status(404).json({ error: 'Not found' });
         return;
       }
-      res.sendFile(path.join(distPath, 'index.html'));
+      const indexFile = path.join(distPath, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(503).send('Build pendiente: ejecuta npm run build.');
+      }
     });
   }
 }
 
 await setupFrontend();
 
-const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server running on http://0.0.0.0:${PORT}`);
-});
+const server = isNamedPipe
+  ? app.listen(PORT as string, () => {
+      console.log(`Server listening on socket ${PORT}`);
+    })
+  : app.listen(PORT as number, '0.0.0.0', () => {
+      console.log(`Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'dev'})`);
+    });
 
 server.on('error', (err: NodeJS.ErrnoException) => {
-  if (err.code === 'EADDRINUSE') {
-    console.log(`Port ${PORT} already in use (managed externally).`);
+  if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
+    console.log(`Port ${PORT} already managed externally.`);
     return;
   }
   console.error('Server error:', err);
