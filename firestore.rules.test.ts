@@ -17,11 +17,11 @@ export interface DirtyDozenCase {
 export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   {
     id: 1,
-    name: 'Unauthenticated write to /pages/puebla_nueva',
+    name: 'Unauthenticated write to folder presentation page /pages/dir_cdmx',
     actor: 'unauthenticated',
     operation: 'create',
-    path: '/pages/puebla_nueva',
-    payload: { pageId: 'puebla_nueva', title: 'Defaced' },
+    path: '/pages/dir_cdmx',
+    payload: { pageId: 'dir_cdmx', title: 'Defaced' },
     expectedResult: 'PERMISSION_DENIED',
   },
   {
@@ -51,16 +51,16 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   },
   {
     id: 5,
-    name: 'Public click counter reset attempt (count: 0)',
+    name: 'Public click counter reset attempt (count: 0) on phone_cta',
     actor: 'unauthenticated',
     operation: 'update',
-    path: '/clickCounters/home__primary_cta',
+    path: '/clickCounters/dir_puebla__phone_cta',
     payload: { count: 0 },
     expectedResult: 'PERMISSION_DENIED',
   },
   {
     id: 6,
-    name: 'Click counter inflation attack (count + 10)',
+    name: 'Click counter inflation attack (count + 10) on primary_cta',
     actor: 'unauthenticated',
     operation: 'update',
     path: '/clickCounters/home__primary_cta',
@@ -69,11 +69,11 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   },
   {
     id: 7,
-    name: 'Shadow field injection (ghost field)',
+    name: 'Shadow / deprecated field injection (ghostFlag / showMap)',
     actor: 'admin',
     operation: 'update',
     path: '/pages/home',
-    payload: { title: 'Valid', ghostFlag: true },
+    payload: { title: 'Valid', ghostFlag: true, showMap: true },
     expectedResult: 'PERMISSION_DENIED',
   },
   {
@@ -82,17 +82,18 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     actor: 'admin',
     operation: 'create',
     path: '/site/other',
-    payload: { customPages: [] },
+    payload: { folders: [], customPages: [] },
     expectedResult: 'PERMISSION_DENIED',
   },
   {
     id: 9,
-    name: 'Value poisoning with oversized gallery linkUrl (>300 chars)',
+    name: 'Value poisoning with oversized phoneNumber (>32 chars)',
     actor: 'admin',
     operation: 'update',
     path: '/pages/home',
     payload: {
-      galleryImages: [{ url: '/uploads/a.jpg', caption: 'A', linkUrl: 'https://x.com/' + 'a'.repeat(350) }],
+      showPhoneBtn: true,
+      phoneNumber: '+52' + '9'.repeat(40),
     },
     expectedResult: 'PERMISSION_DENIED',
   },
@@ -102,7 +103,7 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     actor: 'unauthenticated',
     operation: 'update',
     path: '/clickCounters/home__primary_cta',
-    payload: { buttonKey: 'social_0', count: 2 },
+    payload: { buttonKey: 'phone_cta', count: 2 },
     expectedResult: 'PERMISSION_DENIED',
   },
   {
@@ -116,11 +117,11 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   },
   {
     id: 12,
-    name: 'RBAC self-promotion & directory tampering by non-admin',
+    name: 'RBAC self-promotion & folder directory tampering by non-admin',
     actor: 'non_admin',
     operation: 'update',
     path: '/site/directory',
-    payload: { customPages: [] },
+    payload: { folders: [{ folderSlug: 'hack', name: 'Hack', showInNav: true }], customPages: [] },
     expectedResult: 'PERMISSION_DENIED',
   },
 ];

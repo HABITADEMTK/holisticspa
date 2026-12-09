@@ -20,7 +20,7 @@ import {
   TrackedButtonKey,
 } from '../types/pages';
 
-const VALID_BUTTON_KEY_REGEX = /^(primary_cta|secondary_link|social_[0-7])$/;
+const VALID_BUTTON_KEY_REGEX = /^(primary_cta|phone_cta|secondary_link|social_[0-7])$/;
 const COUNTERS_COLLECTION = 'clickCounters';
 
 function clampString(value: unknown, maxLength: number, fallback = ''): string {

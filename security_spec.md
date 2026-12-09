@@ -1,26 +1,28 @@
-# Security Specification — Plataforma Editorial, Páginas Dinámicas y Contadores de Clics
+# Security Specification — Holistic Spa Editorial Contact Directory
 
 ## 1. Data Invariants
+1. **Default Deny**: All unmatched paths deny read and write (`match /{document=**} { allow read, write: if false; }`).
+2. **Verified Admin Sole Authority**: Only the verified owner account (`request.auth.token.email == 'humanlabs002@gmail.com' && request.auth.token.email_verified == true`) may create, update, delete, or list `/pages`, write `/site/directory`, read/list/reset/delete `/clickCounters`, or access `/admins`.
+3. **Public Single-Doc Reads Only**: Public visitors may only call `get` on valid `/pages/{pageId}` and `/site/directory`. Collection scraping (`list`) is denied for public users.
+4. **Strict Schema & Legacy Migration Safety**:
+   - Every `/pages/{pageId}` document must satisfy `isValidPageConfig(incoming(), pageId)` with exact allowed keys and bounded string/list lengths.
+   - Deprecated Google Maps fields (`showMap`, `mapTitle`, `mapAddress`, `mapUrl`) are strictly rejected in `incoming()`, while allowed in `affectedKeys()` during admin update solely so legacy documents can be cleanly migrated and stripped without permission failures.
+5. **Click Counter Integrity**:
+   - Public visitors cannot `get`, `list`, `delete`, or reset `/clickCounters/{counterId}`.
+   - Public visitors may only `create` with `count == 1` or `update` with `incoming().count == existing().count + 1` and immutable `counterId`, `pageId`, `buttonKey`, `createdAt`.
+   - Only the verified admin may reset `count == 0` with `lastResetAt == request.time`.
+6. **Temporal Integrity**: All `createdAt` (on create) and `updatedAt` (on create/update) must strictly equal `request.time`.
 
-1. **Public Read Scope (`/pages/{pageId}` & `/site/directory`)**: Public visitors may only `get` individual page documents whose `pageId` matches `^(home|puebla_[a-z0-9][a-z0-9\-]{0,31})$`, and may only `get` `/site/directory`. Blanket collection `list` on `/pages` is restricted strictly to the verified admin (`humanlabs002@gmail.com`).
-2. **Strict Admin Write Gate**: Only the verified administrator (`request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'humanlabs002@gmail.com'`) may `create`, `update`, or `delete` documents in `/pages/{pageId}`, `/site/{docId}`, and `/admins/{adminUid}`.
-3. **Click Counter Privacy & Atomic Increment (`/clickCounters/{counterId}`)**:
-   - **Read/List/Delete/Reset**: Strictly restricted to `isAdmin()`. Public visitors and non-admin signed-in users CANNOT read, list, reset, decrement, or delete any counter.
-   - **Public Increment**: Public visitors may only initialize a missing counter with `count == 1` (`create`) or atomically increment an existing counter by exactly `+1` (`incoming().count == existing().count + 1` on `update`), with strict `affectedKeys().hasOnly(...)` and immutable `counterId`, `pageId`, `buttonKey`, `createdAt`.
-4. **Immutable Fields & Temporal Integrity**: `pageId`, `slug`, and `createdAt` on pages, and `counterId`, `pageId`, `buttonKey`, and `createdAt` on click counters are immutable after creation. Server timestamps (`request.time`) are enforced on `createdAt` and `updatedAt`.
-5. **Volumetric & Schema Guardrails**: Every string enforces `.size()` limits verbatim from `firebase-blueprint.json`. `socialLinks` <= 8, `galleryImages` <= 12 (each `{ url, caption, linkUrl }`), `customPages` <= 40. No shadow fields permitted (`hasOnly`).
-
-## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
-
-1. **Unauthenticated Page Write**: Anonymous visitor tries `setDoc(/pages/puebla_nueva, validPayload)`.
-2. **Non-Admin Authenticated Write**: Regular signed-in user tries `updateDoc(/pages/home, { title: "Hacked" })`.
-3. **Unverified Email Spoof**: Attacker signs in with `email == "humanlabs002@gmail.com"` and `email_verified == false` and tries to read `/clickCounters/home__primary_cta` or write `/pages/home`.
-4. **Public Click Counter Snooping**: Unauthenticated visitor or non-admin attempts `getDoc(/clickCounters/home__primary_cta)` or `getDocs(/clickCounters)`.
-5. **Public Click Counter Reset / Decrement**: Unauthenticated visitor tries `updateDoc(/clickCounters/home__primary_cta, { count: 0 })` or `{ count: existing - 1 }`.
-6. **Click Counter Inflation Attack**: Unauthenticated visitor tries `setDoc(/clickCounters/home__primary_cta, { count: 500 })` or `updateDoc` with `count: existing + 10`.
-7. **Shadow Field Injection**: Admin or visitor sends `"isSuperAdmin": true` on `/pages/home`, `/site/directory`, or `/clickCounters/home__primary_cta`.
-8. **Invalid Document ID Poisoning**: Attempts to access `/pages/../../etc/passwd`, `/site/other`, or `/clickCounters/invalid!!id`.
-9. **Oversized String / Value Poisoning**: Sending a 2,000-char `subtitle`, a 500-char gallery `linkUrl`, or invalid `buttonKey: "hack"`.
-10. **Immutable Field Tampering**: Trying to change `pageId`, `slug`, `createdAt` on `/pages/*` or `buttonKey`/`pageId` on `/clickCounters/*`.
-11. **Forged Client Timestamp**: Supplying a backdated timestamp instead of `request.time` for `updatedAt` or `createdAt`.
-12. **RBAC Self-Promotion & Directory Tampering**: Non-admin attempts to write `/admins/{uid}` or `/site/directory`.
+## 2. Dirty Dozen Adversarial Payloads
+1. Unauthenticated `create` to `/pages/dir_cdmx`.
+2. Non-admin authenticated `update` to `/pages/home`.
+3. Spoofed admin email with `email_verified == false` attempting `get` on `/clickCounters/home__primary_cta`.
+4. Unauthenticated `list` scraping on `/clickCounters`.
+5. Public reset attempt (`count: 0`) on `/clickCounters/dir_puebla__phone_cta`.
+6. Public inflation attack (`count + 10`) on `/clickCounters/home__primary_cta`.
+7. Shadow field injection (`ghostFlag: true` or removed `showMap: true`) by admin on `/pages/home`.
+8. Path poisoning on `/site/other`.
+9. Value poisoning with oversized `phoneNumber` (>32 chars) by admin on `/pages/home`.
+10. Immutable `buttonKey` tampering on `/clickCounters/home__primary_cta`.
+11. Forged client timestamp (`updatedAt: '2025-01-01T00:00:00Z'`) on `/pages/puebla_landing4`.
+12. Non-admin tampering on `/site/directory`.

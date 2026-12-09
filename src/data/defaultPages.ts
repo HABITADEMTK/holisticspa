@@ -1,11 +1,21 @@
 import {
   CorePageId,
+  FolderConfig,
   PageConfig,
   PageId,
   PageMetaDescriptor,
   PageSlug,
   SocialLinkItem,
 } from '../types/pages';
+
+export const RESERVED_FOLDER_SLUGS = new Set([
+  'api',
+  'uploads',
+  'assets',
+  'src',
+  'dir',
+  'home',
+]);
 
 export const COVER_PRESETS = [
   {
@@ -35,8 +45,17 @@ export const COVER_PRESETS = [
   },
 ] as const;
 
+export const DEFAULT_FOLDERS: FolderConfig[] = [
+  {
+    folderSlug: 'puebla',
+    name: 'Puebla',
+    showInNav: true,
+  },
+];
+
 export const CORE_PAGE_IDS: CorePageId[] = [
   'home',
+  'dir_puebla',
   'puebla_landing1',
   'puebla_landing2',
   'puebla_landing3',
@@ -47,50 +66,72 @@ export const CORE_PAGE_IDS: CorePageId[] = [
 export const PAGE_DIRECTORY: PageMetaDescriptor[] = [
   {
     pageId: 'home',
+    folderSlug: null,
     slug: '/',
     shortLabel: 'Holistic Spa',
     adminTitle: 'Holistic Spa (/)',
     isPresentation: true,
+    isFolderHome: false,
+    isCore: true,
+  },
+  {
+    pageId: 'dir_puebla',
+    folderSlug: 'puebla',
+    slug: '/puebla',
+    shortLabel: 'Inicio Puebla',
+    adminTitle: 'Puebla · Portada (/puebla)',
+    isPresentation: true,
+    isFolderHome: true,
     isCore: true,
   },
   {
     pageId: 'puebla_landing1',
+    folderSlug: 'puebla',
     slug: '/puebla/landing1',
     shortLabel: 'Landing 1',
     adminTitle: 'Puebla · Landing 1',
     isPresentation: false,
+    isFolderHome: false,
     isCore: true,
   },
   {
     pageId: 'puebla_landing2',
+    folderSlug: 'puebla',
     slug: '/puebla/landing2',
     shortLabel: 'Landing 2',
     adminTitle: 'Puebla · Landing 2',
     isPresentation: false,
+    isFolderHome: false,
     isCore: true,
   },
   {
     pageId: 'puebla_landing3',
+    folderSlug: 'puebla',
     slug: '/puebla/landing3',
     shortLabel: 'Landing 3',
     adminTitle: 'Puebla · Landing 3',
     isPresentation: false,
+    isFolderHome: false,
     isCore: true,
   },
   {
     pageId: 'puebla_landing4',
+    folderSlug: 'puebla',
     slug: '/puebla/landing4',
     shortLabel: 'Landing 4',
     adminTitle: 'Puebla · Landing 4',
     isPresentation: false,
+    isFolderHome: false,
     isCore: true,
   },
   {
     pageId: 'puebla_landing5',
+    folderSlug: 'puebla',
     slug: '/puebla/landing5',
     shortLabel: 'Landing 5',
     adminTitle: 'Puebla · Landing 5',
     isPresentation: false,
+    isFolderHome: false,
     isCore: true,
   },
 ];
@@ -122,6 +163,18 @@ export const DEFAULT_SOCIAL_LINKS: SocialLinkItem[] = [
   },
 ];
 
+const DEFAULT_OPTIONAL_MODULES = {
+  showPrimaryBtn: true,
+  showPhoneBtn: false,
+  phoneBtnText: 'Llamar ahora',
+  phoneNumber: '',
+};
+
+export function formatPhoneHref(phoneNumber: string): string {
+  const cleaned = phoneNumber.replace(/[^+\d]/g, '');
+  return cleaned ? `tel:${cleaned}` : '';
+}
+
 export const DEFAULT_PAGES: Record<CorePageId, PageConfig> = {
   home: {
     pageId: 'home',
@@ -137,17 +190,46 @@ export const DEFAULT_PAGES: Record<CorePageId, PageConfig> = {
     loungeTag: '· Página Oficial',
     subtitle:
       'Bienvenido a Holistic Spa. Cambia esta fotografía de portada, los encabezados y los accesos directos desde el panel de edición en cualquier momento.',
+    ...DEFAULT_OPTIONAL_MODULES,
     primaryBtnText: 'Contacto Directo',
     primaryBtnSub: 'Escríbenos por WhatsApp',
     primaryBtnUrl: 'https://wa.me/522220000000',
     ctaStyle: 'whatsapp',
-    secondaryLinkText: 'Ir a Puebla Landing 1',
-    secondaryLinkUrl: '/puebla/landing1',
+    secondaryLinkText: 'Explorar Puebla',
+    secondaryLinkUrl: '/puebla',
     footerNote: 'Holistic Spa · Todos los derechos reservados',
     showSocialBar: true,
     socialLinks: DEFAULT_SOCIAL_LINKS,
     showGallery: false,
     galleryTitle: 'Directorio Visual',
+    galleryImages: [],
+  },
+  dir_puebla: {
+    pageId: 'dir_puebla',
+    slug: '/puebla',
+    seoTitle: 'Puebla | Holistic Spa',
+    navLabel: 'Puebla',
+    showInNav: true,
+    brandHeader: 'PUEBLA',
+    heroImage: COVER_PRESETS[1].url,
+    issueTag: 'Directorio Puebla · Página de Inicio',
+    title: 'Puebla',
+    brandTag: '+ privado',
+    loungeTag: '· Directorio Oficial',
+    subtitle:
+      'Página de presentación oficial de la carpeta Puebla. Activa la galería para enlazar a cada contacto de Puebla o personaliza los botones de contacto, teléfono y mapa.',
+    ...DEFAULT_OPTIONAL_MODULES,
+    primaryBtnText: 'WhatsApp Puebla',
+    primaryBtnSub: 'Atención directa en Puebla',
+    primaryBtnUrl: 'https://wa.me/522220000000',
+    ctaStyle: 'whatsapp',
+    secondaryLinkText: 'Volver a Holistic Spa',
+    secondaryLinkUrl: '/',
+    footerNote: 'Holistic Spa · Directorio Puebla',
+    showSocialBar: true,
+    socialLinks: DEFAULT_SOCIAL_LINKS,
+    showGallery: false,
+    galleryTitle: 'Directorio Puebla',
     galleryImages: [],
   },
   puebla_landing1: {
@@ -164,12 +246,13 @@ export const DEFAULT_PAGES: Record<CorePageId, PageConfig> = {
     loungeTag: '· Official Page',
     subtitle:
       'Bienvenido a este espacio privado en Puebla. Conecta directamente por WhatsApp para recibir atención personalizada, disponibilidad e información actualizada.',
+    ...DEFAULT_OPTIONAL_MODULES,
     primaryBtnText: 'WhatsApp',
     primaryBtnSub: 'Platiquemos por WhatsApp',
     primaryBtnUrl: 'https://wa.me/522220000001',
     ctaStyle: 'whatsapp',
-    secondaryLinkText: 'Volver a la portada',
-    secondaryLinkUrl: '/',
+    secondaryLinkText: 'Volver a Puebla',
+    secondaryLinkUrl: '/puebla',
     footerNote: 'Puebla · Landing 01 · Página Oficial',
     showSocialBar: true,
     socialLinks: DEFAULT_SOCIAL_LINKS,
@@ -191,12 +274,13 @@ export const DEFAULT_PAGES: Record<CorePageId, PageConfig> = {
     loungeTag: '· Official Page',
     subtitle:
       'Una experiencia pensada para conectar sin intermediarios en Puebla. Personaliza la fotografía de portada, el mensaje principal y tu enlace directo desde el editor.',
+    ...DEFAULT_OPTIONAL_MODULES,
     primaryBtnText: 'WhatsApp',
     primaryBtnSub: 'Platiquemos por WhatsApp',
     primaryBtnUrl: 'https://wa.me/522220000002',
     ctaStyle: 'whatsapp',
-    secondaryLinkText: 'Volver a la portada',
-    secondaryLinkUrl: '/',
+    secondaryLinkText: 'Volver a Puebla',
+    secondaryLinkUrl: '/puebla',
     footerNote: 'Puebla · Landing 02 · Página Oficial',
     showSocialBar: true,
     socialLinks: DEFAULT_SOCIAL_LINKS,
@@ -218,12 +302,13 @@ export const DEFAULT_PAGES: Record<CorePageId, PageConfig> = {
     loungeTag: '· Official Page',
     subtitle:
       'Página de destino independiente bajo el apartado Puebla. Ideal para campañas específicas con portada propia, textos a medida y botón de conversación directa.',
+    ...DEFAULT_OPTIONAL_MODULES,
     primaryBtnText: 'WhatsApp',
     primaryBtnSub: 'Platiquemos por WhatsApp',
     primaryBtnUrl: 'https://wa.me/522220000003',
     ctaStyle: 'amber',
-    secondaryLinkText: 'Volver a la portada',
-    secondaryLinkUrl: '/',
+    secondaryLinkText: 'Volver a Puebla',
+    secondaryLinkUrl: '/puebla',
     footerNote: 'Puebla · Landing 03 · Página Oficial',
     showSocialBar: true,
     socialLinks: DEFAULT_SOCIAL_LINKS,
@@ -245,12 +330,13 @@ export const DEFAULT_PAGES: Record<CorePageId, PageConfig> = {
     loungeTag: '· Official Page',
     subtitle:
       'Espacio oficial privado con atención directa en Puebla. Edita cada texto, selecciona tu imagen de portada y configura tu enlace de WhatsApp o Telegram en segundos.',
+    ...DEFAULT_OPTIONAL_MODULES,
     primaryBtnText: 'WhatsApp',
     primaryBtnSub: 'Platiquemos por WhatsApp',
     primaryBtnUrl: 'https://wa.me/522220000004',
     ctaStyle: 'whatsapp',
-    secondaryLinkText: 'Volver a la portada',
-    secondaryLinkUrl: '/',
+    secondaryLinkText: 'Volver a Puebla',
+    secondaryLinkUrl: '/puebla',
     footerNote: 'Puebla · Landing 04 · Página Oficial',
     showSocialBar: true,
     socialLinks: DEFAULT_SOCIAL_LINKS,
@@ -272,12 +358,13 @@ export const DEFAULT_PAGES: Record<CorePageId, PageConfig> = {
     loungeTag: '· Official Page',
     subtitle:
       'Quinta página independiente lista para personalizarse por completo. Ajusta portada, encabezados, enlaces de contacto y redes oficiales desde el panel de control.',
+    ...DEFAULT_OPTIONAL_MODULES,
     primaryBtnText: 'WhatsApp',
     primaryBtnSub: 'Platiquemos por WhatsApp',
     primaryBtnUrl: 'https://wa.me/522220000005',
     ctaStyle: 'telegram',
-    secondaryLinkText: 'Volver a la portada',
-    secondaryLinkUrl: '/',
+    secondaryLinkText: 'Volver a Puebla',
+    secondaryLinkUrl: '/puebla',
     footerNote: 'Puebla · Landing 05 · Página Oficial',
     showSocialBar: true,
     socialLinks: DEFAULT_SOCIAL_LINKS,
@@ -291,8 +378,37 @@ export function isCorePageId(pageId: string): pageId is CorePageId {
   return (CORE_PAGE_IDS as string[]).includes(pageId);
 }
 
+export function isValidFolderSlug(slug: string): boolean {
+  return (
+    /^[a-z0-9][a-z0-9-]{0,23}$/.test(slug) && !RESERVED_FOLDER_SLUGS.has(slug)
+  );
+}
+
 export function isValidPageIdFormat(pageId: string): boolean {
-  return /^(home|puebla_[a-z0-9][a-z0-9-]{0,31})$/.test(pageId);
+  return /^(home|dir_[a-z0-9][a-z0-9-]{0,23}|[a-z0-9][a-z0-9-]{0,23}_[a-z0-9][a-z0-9-]{0,31})$/.test(
+    pageId,
+  );
+}
+
+export function isFolderHomePageId(pageId: string): boolean {
+  return /^dir_[a-z0-9][a-z0-9-]{0,23}$/.test(pageId);
+}
+
+export function slugifyFolderSegment(raw: string): string {
+  const clean = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24)
+    .replace(/-+$/g, '');
+
+  if (!clean || !isValidFolderSlug(clean)) {
+    return '';
+  }
+  return clean;
 }
 
 export function slugifyPageSegment(raw: string): string {
@@ -312,20 +428,53 @@ export function slugifyPageSegment(raw: string): string {
   return clean;
 }
 
-export function buildCustomPageId(segment: string): PageId {
-  return `puebla_${segment}`;
+export function buildFolderHomePageId(folderSlug: string): PageId {
+  return `dir_${folderSlug}`;
 }
 
-export function buildCustomPageSlug(segment: string): PageSlug {
-  return `/puebla/${segment}`;
+export function buildFolderHomeSlug(folderSlug: string): PageSlug {
+  return `/${folderSlug}`;
+}
+
+export function buildFolderPageId(folderSlug: string, pageSegment: string): PageId {
+  return `${folderSlug}_${pageSegment}`;
+}
+
+export function buildFolderPageSlug(folderSlug: string, pageSegment: string): PageSlug {
+  return `/${folderSlug}/${pageSegment}`;
+}
+
+export function getFolderSlugFromPageId(pageId: PageId): string | null {
+  if (pageId === 'home') return null;
+  if (pageId.startsWith('dir_')) {
+    const slug = pageId.slice(4);
+    return isValidFolderSlug(slug) ? slug : null;
+  }
+  const idx = pageId.indexOf('_');
+  if (idx > 0) {
+    const folder = pageId.slice(0, idx);
+    return isValidFolderSlug(folder) ? folder : null;
+  }
+  return null;
+}
+
+export function getPageSegmentFromPageId(pageId: PageId): string | null {
+  if (pageId === 'home' || pageId.startsWith('dir_')) return null;
+  const idx = pageId.indexOf('_');
+  if (idx > 0 && idx < pageId.length - 1) {
+    return pageId.slice(idx + 1);
+  }
+  return null;
 }
 
 export function getSlugForPageId(pageId: PageId): PageSlug {
-  if (isCorePageId(pageId)) {
-    return DEFAULT_PAGES[pageId].slug;
+  if (pageId === 'home') return '/';
+  if (pageId.startsWith('dir_')) {
+    return `/${pageId.slice(4)}`;
   }
-  if (pageId.startsWith('puebla_')) {
-    return `/puebla/${pageId.slice('puebla_'.length)}`;
+  const idx = pageId.indexOf('_');
+  if (idx > 0 && idx < pageId.length - 1) {
+    return `/${pageId.slice(0, idx)}/${pageId.slice(idx + 1)}`;
   }
   return '/';
 }
@@ -335,50 +484,108 @@ export function resolvePageIdFromPath(pathname: string): PageId {
   if (normalized === '/') {
     return 'home';
   }
-  if (normalized.startsWith('/puebla/')) {
-    const segment = normalized.slice('/puebla/'.length);
-    if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(segment)) {
-      return `puebla_${segment}`;
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 1) {
+    const folder = segments[0];
+    if (isValidFolderSlug(folder)) {
+      return buildFolderHomePageId(folder);
+    }
+  }
+  if (segments.length === 2) {
+    const [folder, pageSeg] = segments;
+    if (isValidFolderSlug(folder) && /^[a-z0-9][a-z0-9-]{0,31}$/.test(pageSeg)) {
+      return buildFolderPageId(folder, pageSeg);
     }
   }
   return 'home';
+}
+
+function titleCaseFromSlug(slugPart: string): string {
+  return (
+    slugPart
+      .replace(/-/g, ' ')
+      .split(' ')
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ') || 'Nueva Página'
+  );
+}
+
+export function createDefaultFolderHomePage(
+  folderSlug: string,
+  folderName?: string,
+  overrides?: Partial<PageConfig>,
+): PageConfig {
+  const display = (folderName?.trim() || titleCaseFromSlug(folderSlug)).slice(0, 32);
+  const pageId = buildFolderHomePageId(folderSlug);
+  const slug = buildFolderHomeSlug(folderSlug);
+
+  return {
+    pageId,
+    slug,
+    seoTitle: `${display} | Holistic Spa`,
+    navLabel: display,
+    showInNav: true,
+    brandHeader: display.toUpperCase(),
+    heroImage: COVER_PRESETS[0].url,
+    issueTag: `Directorio ${display} · Página de Inicio`,
+    title: display,
+    brandTag: '+ privado',
+    loungeTag: '· Directorio Oficial',
+    subtitle: `Página de presentación oficial para la carpeta ${display}. Personaliza portada, galería interactiva, botones de contacto y llamada telefónica desde el editor.`,
+    ...DEFAULT_OPTIONAL_MODULES,
+    primaryBtnText: 'Contacto Directo',
+    primaryBtnSub: `Atención en ${display}`,
+    primaryBtnUrl: 'https://wa.me/522220000000',
+    ctaStyle: 'whatsapp',
+    secondaryLinkText: 'Volver a Holistic Spa',
+    secondaryLinkUrl: '/',
+    footerNote: `Holistic Spa · Directorio ${display}`,
+    showSocialBar: true,
+    socialLinks: DEFAULT_SOCIAL_LINKS.map((item) => ({ ...item })),
+    showGallery: false,
+    galleryTitle: `Directorio ${display}`,
+    galleryImages: [],
+    ...overrides,
+  };
 }
 
 export function createDefaultCustomPage(
   pageId: PageId,
   overrides?: Partial<PageConfig>,
 ): PageConfig {
+  if (isFolderHomePageId(pageId)) {
+    const folderSlug = pageId.slice(4);
+    return createDefaultFolderHomePage(folderSlug, undefined, overrides);
+  }
+
   const slug = getSlugForPageId(pageId);
-  const rawName = pageId.startsWith('puebla_')
-    ? pageId.slice('puebla_'.length).replace(/-/g, ' ')
-    : pageId;
-  const formattedName = rawName
-    .split(' ')
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ') || 'Nueva Página';
+  const folderSlug = getFolderSlugFromPageId(pageId) || 'puebla';
+  const pageSeg = getPageSegmentFromPageId(pageId) || pageId;
+  const formattedName = titleCaseFromSlug(pageSeg);
+  const formattedFolder = titleCaseFromSlug(folderSlug);
 
   return {
     pageId,
     slug,
-    seoTitle: `${formattedName} | Puebla Editorial`,
+    seoTitle: `${formattedName} | ${formattedFolder}`,
     navLabel: formattedName.slice(0, 32),
     showInNav: false,
-    brandHeader: 'PUEBLA',
+    brandHeader: formattedFolder.toUpperCase(),
     heroImage: COVER_PRESETS[0].url,
-    issueTag: 'Puebla · Acceso Directo',
+    issueTag: `${formattedFolder} · Acceso Directo`,
     title: formattedName,
     brandTag: '+ exclusivo',
     loungeTag: '· Página Oficial',
-    subtitle:
-      'Espacio privado personalizable en Puebla. Conecta directamente por WhatsApp o redes oficiales para atención personalizada.',
+    subtitle: `Espacio privado personalizable en ${formattedFolder}. Conecta directamente por WhatsApp, llamada telefónica o redes oficiales.`,
+    ...DEFAULT_OPTIONAL_MODULES,
     primaryBtnText: 'WhatsApp',
     primaryBtnSub: 'Platiquemos por WhatsApp',
     primaryBtnUrl: 'https://wa.me/522220000000',
     ctaStyle: 'whatsapp',
-    secondaryLinkText: 'Volver a la portada',
-    secondaryLinkUrl: '/',
-    footerNote: `Puebla · ${formattedName} · Página Oficial`,
+    secondaryLinkText: `Volver a ${formattedFolder}`,
+    secondaryLinkUrl: `/${folderSlug}`,
+    footerNote: `${formattedFolder} · ${formattedName} · Página Oficial`,
     showSocialBar: true,
     socialLinks: DEFAULT_SOCIAL_LINKS.map((item) => ({ ...item })),
     showGallery: false,

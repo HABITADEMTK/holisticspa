@@ -3,16 +3,23 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from './firebase';
 import {
   createDefaultCustomPage,
+  DEFAULT_FOLDERS,
   DEFAULT_PAGES,
   getSlugForPageId,
   isCorePageId,
   resolvePageIdFromPath,
 } from './data/defaultPages';
-import { fetchAllSiteData, fetchPageConfig } from './services/pagesService';
+import {
+  fetchAllSiteData,
+  fetchPageConfig,
+  readLocalSiteCache,
+  writeLocalSiteCache,
+} from './services/pagesService';
 import { trackButtonClick } from './services/analyticsService';
 import {
   ClickTrackEvent,
   CustomPageSummary,
+  FolderConfig,
   PageConfig,
   PageId,
   PageSlug,
@@ -25,10 +32,16 @@ function AppShell() {
   const [currentPageId, setCurrentPageId] = useState<PageId>(() =>
     resolvePageIdFromPath(window.location.pathname),
   );
-  const [pages, setPages] = useState<Record<PageId, PageConfig>>(() => ({
-    ...DEFAULT_PAGES,
-  }));
-  const [customPages, setCustomPages] = useState<CustomPageSummary[]>([]);
+  const [initialCache] = useState(() => readLocalSiteCache());
+  const [pages, setPages] = useState<Record<PageId, PageConfig>>(() =>
+    initialCache ? { ...DEFAULT_PAGES, ...initialCache.pages } : { ...DEFAULT_PAGES },
+  );
+  const [folders, setFolders] = useState<FolderConfig[]>(() =>
+    initialCache ? initialCache.folders : DEFAULT_FOLDERS.map((f) => ({ ...f })),
+  );
+  const [customPages, setCustomPages] = useState<CustomPageSummary[]>(() =>
+    initialCache ? initialCache.customPages : [],
+  );
   const [loadingPage, setLoadingPage] = useState<boolean>(true);
   const [adminOpen, setAdminOpen] = useState<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
@@ -64,18 +77,19 @@ function AppShell() {
     return () => window.removeEventListener('keydown', handleShortcut);
   }, []);
 
-  // Fetch core pages + custom pages directory on startup
+  // Fetch core pages, folders, folder homepages, and custom pages from Cloud Firestore on startup
   useEffect(() => {
     let active = true;
     setLoadingPage(true);
     fetchAllSiteData(currentPageId)
-      .then(({ pages: loadedPages, customPages: loadedCustom }) => {
+      .then(({ pages: loadedPages, folders: loadedFolders, customPages: loadedCustom }) => {
         if (!active) return;
         setPages((prev) => ({ ...prev, ...loadedPages }));
+        setFolders(loadedFolders);
         setCustomPages(loadedCustom);
       })
       .catch(() => {
-        // Fallback smoothly to default copy if network/rules are unavailable
+        // Keep cached/default copy if network is temporarily unavailable
       })
       .finally(() => {
         if (active) setLoadingPage(false);
@@ -86,7 +100,7 @@ function AppShell() {
     };
   }, []);
 
-  // If navigating to a deep-linked custom page not yet in state, fetch it on demand
+  // If navigating to a deep-linked folder or custom page not yet in state, fetch it on demand
   useEffect(() => {
     if (pages[currentPageId] || isCorePageId(currentPageId)) return;
     let active = true;
@@ -132,13 +146,48 @@ function AppShell() {
   }, []);
 
   const handlePageSaved = useCallback(
-    (updated: PageConfig, nextCustomPages?: CustomPageSummary[]) => {
-      setPages((prev) => ({ ...prev, [updated.pageId]: updated }));
-      if (nextCustomPages) {
-        setCustomPages(nextCustomPages);
+    (
+      updated: PageConfig,
+      nextFolders?: FolderConfig[],
+      nextCustomPages?: CustomPageSummary[],
+    ) => {
+      setPages((prev) => {
+        const merged = { ...prev, [updated.pageId]: updated };
+        writeLocalSiteCache(merged, nextFolders ?? folders, nextCustomPages ?? customPages);
+        return merged;
+      });
+      if (nextFolders) setFolders(nextFolders);
+      if (nextCustomPages) setCustomPages(nextCustomPages);
+    },
+    [folders, customPages],
+  );
+
+  const handlePagesUpdatedBulk = useCallback(
+    (
+      updatedPagesMap: Record<PageId, PageConfig>,
+      removedPageIds: PageId[],
+      nextFolders: FolderConfig[],
+      nextCustomPages: CustomPageSummary[],
+    ) => {
+      setPages((prev) => {
+        const next = { ...prev, ...updatedPagesMap };
+        for (const id of removedPageIds) {
+          delete next[id];
+        }
+        writeLocalSiteCache(next, nextFolders, nextCustomPages);
+        return next;
+      });
+      setFolders(nextFolders);
+      setCustomPages(nextCustomPages);
+
+      if (removedPageIds.includes(currentPageId)) {
+        if (window.location.pathname !== '/') {
+          window.history.pushState({}, '', '/');
+        }
+        setCurrentPageId('home');
       }
     },
-    [],
+    [currentPageId],
   );
 
   const handlePageDeleted = useCallback(
@@ -146,6 +195,7 @@ function AppShell() {
       setPages((prev) => {
         const next = { ...prev };
         delete next[deletedPageId];
+        writeLocalSiteCache(next, folders, nextCustomPages);
         return next;
       });
       setCustomPages(nextCustomPages);
@@ -156,12 +206,21 @@ function AppShell() {
         setCurrentPageId('home');
       }
     },
-    [currentPageId],
+    [currentPageId, folders],
   );
 
   const handleAllSiteDataLoaded = useCallback(
-    (loadedPages: Record<PageId, PageConfig>, loadedCustom: CustomPageSummary[]) => {
-      setPages((prev) => ({ ...prev, ...loadedPages }));
+    (
+      loadedPages: Record<PageId, PageConfig>,
+      loadedFolders: FolderConfig[],
+      loadedCustom: CustomPageSummary[],
+    ) => {
+      setPages((prev) => {
+        const merged = { ...prev, ...loadedPages };
+        writeLocalSiteCache(merged, loadedFolders, loadedCustom);
+        return merged;
+      });
+      setFolders(loadedFolders);
       setCustomPages(loadedCustom);
     },
     [],
@@ -176,6 +235,7 @@ function AppShell() {
       <EditorialHeroPage
         config={currentConfig}
         pages={pages}
+        folders={folders}
         customPages={customPages}
         currentSlug={currentSlug}
         loading={loadingPage}
@@ -188,11 +248,13 @@ function AppShell() {
         isOpen={adminOpen}
         initialPageId={currentPageId}
         pages={pages}
+        folders={folders}
         customPages={customPages}
         user={user}
         authReady={authReady}
         onClose={() => setAdminOpen(false)}
         onPageSaved={handlePageSaved}
+        onPagesUpdatedBulk={handlePagesUpdatedBulk}
         onPageDeleted={handlePageDeleted}
         onAllSiteDataLoaded={handleAllSiteDataLoaded}
         onNavigate={handleNavigate}

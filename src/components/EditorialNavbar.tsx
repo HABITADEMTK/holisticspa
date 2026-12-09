@@ -1,10 +1,17 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Menu, MessageCircle, Send, X } from 'lucide-react';
-import { PAGE_DIRECTORY } from '../data/defaultPages';
+import { ArrowUpRight, Menu, MessageCircle, Phone, Send, X } from 'lucide-react';
+import {
+  buildFolderHomePageId,
+  buildFolderHomeSlug,
+  formatPhoneHref,
+  getFolderSlugFromPageId,
+  PAGE_DIRECTORY,
+} from '../data/defaultPages';
 import {
   ClickTrackEvent,
   CtaStyle,
   CustomPageSummary,
+  FolderConfig,
   PageConfig,
   PageId,
   PageSlug,
@@ -13,11 +20,18 @@ import {
 interface EditorialNavbarProps {
   config: PageConfig;
   pages: Record<PageId, PageConfig>;
+  folders: FolderConfig[];
   customPages: CustomPageSummary[];
   currentSlug: PageSlug;
   onNavigate: (slug: PageSlug) => void;
   onOpenAdmin: () => void;
   onTrackClick?: (event: ClickTrackEvent) => void;
+}
+
+interface NavLinkEntry {
+  pageId: PageId;
+  slug: PageSlug;
+  label: string;
 }
 
 function getHeaderCtaClasses(style: CtaStyle): string {
@@ -47,6 +61,7 @@ function renderCtaIcon(style: CtaStyle) {
 export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
   config,
   pages,
+  folders,
   customPages,
   currentSlug,
   onNavigate,
@@ -55,36 +70,84 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const coreLandingEntries = PAGE_DIRECTORY.filter((item) => !item.isPresentation).map(
-    (entry) => ({
-      pageId: entry.pageId,
-      slug: entry.slug,
-      label: pages[entry.pageId]?.navLabel?.trim() || entry.shortLabel,
-    }),
-  );
+  const activeFolderSlug = getFolderSlugFromPageId(config.pageId);
 
-  const navCustomEntries = customPages
-    .filter((entry) => {
-      const livePage = pages[entry.pageId];
-      return livePage ? livePage.showInNav : entry.showInNav;
-    })
-    .map((entry) => ({
-      pageId: entry.pageId,
-      slug: entry.slug,
-      label: pages[entry.pageId]?.navLabel?.trim() || entry.navLabel || entry.slug,
-    }));
+  const getPagesForFolder = (folderSlug: string): NavLinkEntry[] => {
+    const coreChildren =
+      folderSlug === 'puebla'
+        ? PAGE_DIRECTORY.filter((item) => !item.isPresentation && item.folderSlug === 'puebla')
+            .filter((item) => (pages[item.pageId] ? pages[item.pageId].showInNav : true))
+            .map((entry) => ({
+              pageId: entry.pageId,
+              slug: entry.slug,
+              label: pages[entry.pageId]?.navLabel?.trim() || entry.shortLabel,
+            }))
+        : [];
 
-  const desktopNavEntries = [...coreLandingEntries, ...navCustomEntries];
-  const mobileNavEntries = [
-    {
-      pageId: 'home',
-      slug: '/',
-      label: pages.home?.navLabel?.trim() || 'Holistic Spa',
-    },
-    ...desktopNavEntries,
-  ];
+    const customChildren = customPages
+      .filter((entry) => entry.folderSlug === folderSlug)
+      .filter((entry) => {
+        const livePage = pages[entry.pageId];
+        return livePage ? livePage.showInNav : entry.showInNav;
+      })
+      .map((entry) => ({
+        pageId: entry.pageId,
+        slug: entry.slug,
+        label: pages[entry.pageId]?.navLabel?.trim() || entry.navLabel || entry.slug,
+      }));
 
-  const hasExternalCta = Boolean(config.primaryBtnUrl.trim());
+    return [...coreChildren, ...customChildren];
+  };
+
+  const visibleFolders = folders.filter((f) => {
+    const homeId = buildFolderHomePageId(f.folderSlug);
+    const liveHome = pages[homeId];
+    return liveHome ? liveHome.showInNav : f.showInNav;
+  });
+
+  // Build clean context-aware desktop navigation
+  let desktopNavEntries: NavLinkEntry[] = [];
+  if (!activeFolderSlug) {
+    // Root homepage (/): show visible folders, plus Puebla's landings if only 1 folder exists
+    const folderLinks = visibleFolders.map((f) => {
+      const homeId = buildFolderHomePageId(f.folderSlug);
+      return {
+        pageId: homeId,
+        slug: buildFolderHomeSlug(f.folderSlug),
+        label: pages[homeId]?.navLabel?.trim() || f.name,
+      };
+    });
+
+    if (visibleFolders.length === 1) {
+      desktopNavEntries = [...folderLinks, ...getPagesForFolder(visibleFolders[0].folderSlug)];
+    } else {
+      desktopNavEntries = folderLinks;
+    }
+  } else {
+    // Inside a folder (/<folder> or /<folder>/<page>): show folder home + its visible pages
+    const folderObj = folders.find((f) => f.folderSlug === activeFolderSlug);
+    const folderHomeId = buildFolderHomePageId(activeFolderSlug);
+    const folderHomeLabel =
+      pages[folderHomeId]?.navLabel?.trim() || folderObj?.name || activeFolderSlug;
+
+    desktopNavEntries = [
+      {
+        pageId: 'home',
+        slug: '/',
+        label: pages.home?.navLabel?.trim() || 'Holistic Spa',
+      },
+      {
+        pageId: folderHomeId,
+        slug: buildFolderHomeSlug(activeFolderSlug),
+        label: folderHomeLabel,
+      },
+      ...getPagesForFolder(activeFolderSlug),
+    ];
+  }
+
+  const showPrimaryCta = config.showPrimaryBtn && Boolean(config.primaryBtnUrl.trim());
+  const phoneHref = formatPhoneHref(config.phoneNumber);
+  const showHeaderPhone = !showPrimaryCta && config.showPhoneBtn && Boolean(phoneHref);
 
   const handleLinkClick = (e: React.MouseEvent, slug: PageSlug) => {
     e.preventDefault();
@@ -95,17 +158,17 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
   return (
     <header className="sticky top-0 z-40 w-full bg-neutral-950/85 backdrop-blur-md border-b border-neutral-800/80">
       <div className="max-w-7xl mx-auto px-5 sm:px-8">
-        <div className="flex items-center justify-between gap-8 h-16 sm:h-20">
+        <div className="flex items-center justify-between gap-6 h-16 sm:h-20">
           {/* Zone 1: Editable brand wordmark (hidden admin access trigger on click) */}
           <button
             type="button"
             onClick={onOpenAdmin}
             className="font-display-editorial text-2xl sm:text-3xl font-bold tracking-wider text-white hover:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-sm bg-transparent border-0 p-0 text-left"
           >
-            {config.brandHeader || 'PUEBLA'}
+            {config.brandHeader || 'HOLISTIC SPA'}
           </button>
 
-          {/* Zone 2: Clean single-line navigation links with customizable labels */}
+          {/* Zone 2: Clean single-line navigation links */}
           <nav
             aria-label="Navegación principal"
             className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-300 overflow-x-auto"
@@ -130,9 +193,9 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
             })}
           </nav>
 
-          {/* Zone 3: Single primary CTA + mobile drawer button */}
+          {/* Zone 3: Optional primary CTA or phone CTA + mobile drawer button */}
           <div className="flex items-center gap-3 shrink-0">
-            {hasExternalCta ? (
+            {showPrimaryCta ? (
               <a
                 href={config.primaryBtnUrl}
                 target="_blank"
@@ -155,18 +218,26 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
                   {config.primaryBtnText || 'Contacto'}
                 </span>
               </a>
-            ) : (
+            ) : showHeaderPhone ? (
               <a
-                href="/puebla/landing1"
-                onClick={(e) => handleLinkClick(e, '/puebla/landing1')}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${getHeaderCtaClasses(
-                  config.ctaStyle,
-                )}`}
+                href={phoneHref}
+                onClick={() => {
+                  onTrackClick?.({
+                    pageId: config.pageId,
+                    buttonKey: 'phone_cta',
+                    label: config.phoneBtnText || 'Llamar',
+                    platform: 'phone',
+                    url: phoneHref,
+                  });
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-amber-500 hover:bg-amber-400 text-neutral-950 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
-                <span>{config.primaryBtnText || 'Explorar'}</span>
-                <ArrowUpRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[140px]">
+                  {config.phoneBtnText || 'Llamar'}
+                </span>
               </a>
-            )}
+            ) : null}
 
             <button
               type="button"
@@ -181,27 +252,75 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
         </div>
       </div>
 
-      {/* Mobile navigation drawer */}
+      {/* Mobile navigation drawer grouped by folders */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-neutral-800 bg-neutral-950 px-5 py-4">
-          <nav className="flex flex-col space-y-1" aria-label="Navegación móvil">
-            {mobileNavEntries.map((entry) => {
-              const active = entry.slug === currentSlug;
+        <div className="md:hidden border-t border-neutral-800 bg-neutral-950 px-5 py-4 max-h-[75vh] overflow-y-auto">
+          <nav className="flex flex-col space-y-3" aria-label="Navegación móvil">
+            <a
+              href="/"
+              onClick={(e) => handleLinkClick(e, '/')}
+              aria-current={currentSlug === '/' ? 'page' : undefined}
+              className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${
+                currentSlug === '/'
+                  ? 'bg-neutral-900 text-amber-300'
+                  : 'text-neutral-200 hover:bg-neutral-900/60 hover:text-white'
+              }`}
+            >
+              <span className="truncate pr-3">
+                {pages.home?.navLabel?.trim() || 'Holistic Spa'}
+              </span>
+              <span className="text-xs text-neutral-500 font-mono shrink-0">/</span>
+            </a>
+
+            {visibleFolders.map((folder) => {
+              const homeId = buildFolderHomePageId(folder.folderSlug);
+              const homeSlug = buildFolderHomeSlug(folder.folderSlug);
+              const homeLabel = pages[homeId]?.navLabel?.trim() || folder.name;
+              const childPages = getPagesForFolder(folder.folderSlug);
+              const homeActive = currentSlug === homeSlug;
+
               return (
-                <a
-                  key={entry.pageId}
-                  href={entry.slug}
-                  onClick={(e) => handleLinkClick(e, entry.slug)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`flex items-center justify-between px-3 py-3 rounded-lg text-sm font-medium transition-colors ${
-                    active
-                      ? 'bg-neutral-900 text-amber-300'
-                      : 'text-neutral-300 hover:bg-neutral-900/60 hover:text-white'
-                  }`}
-                >
-                  <span className="truncate pr-3">{entry.label}</span>
-                  <span className="text-xs text-neutral-500 font-mono shrink-0">{entry.slug}</span>
-                </a>
+                <div key={folder.folderSlug} className="space-y-1 pt-1 border-t border-neutral-800/70">
+                  <a
+                    href={homeSlug}
+                    onClick={(e) => handleLinkClick(e, homeSlug)}
+                    aria-current={homeActive ? 'page' : undefined}
+                    className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${
+                      homeActive
+                        ? 'bg-neutral-900 text-amber-300'
+                        : 'text-neutral-200 hover:bg-neutral-900/60 hover:text-white'
+                    }`}
+                  >
+                    <span className="truncate pr-3">{homeLabel}</span>
+                    <span className="text-xs text-neutral-500 font-mono shrink-0">{homeSlug}</span>
+                  </a>
+
+                  {childPages.length > 0 ? (
+                    <div className="pl-3 space-y-0.5">
+                      {childPages.map((entry) => {
+                        const active = entry.slug === currentSlug;
+                        return (
+                          <a
+                            key={entry.pageId}
+                            href={entry.slug}
+                            onClick={(e) => handleLinkClick(e, entry.slug)}
+                            aria-current={active ? 'page' : undefined}
+                            className={`flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                              active
+                                ? 'bg-neutral-900 text-amber-300'
+                                : 'text-neutral-400 hover:bg-neutral-900/60 hover:text-white'
+                            }`}
+                          >
+                            <span className="truncate pr-3">{entry.label}</span>
+                            <span className="text-[11px] text-neutral-600 font-mono shrink-0">
+                              {entry.slug}
+                            </span>
+                          </a>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
               );
             })}
           </nav>

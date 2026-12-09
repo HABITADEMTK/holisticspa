@@ -6,13 +6,17 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   ExternalLink,
   FilePlus2,
+  Folder,
+  FolderPlus,
   Image as ImageIcon,
   Layers,
   Link2,
   LogOut,
   MessageCircle,
+  Phone,
   Plus,
   RotateCcw,
   Save,
@@ -25,21 +29,32 @@ import {
 import { signInWithPopup, signOut, User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import {
+  buildFolderHomePageId,
+  buildFolderHomeSlug,
   COVER_PRESETS,
   createDefaultCustomPage,
+  createDefaultFolderHomePage,
   DEFAULT_PAGES,
+  formatPhoneHref,
+  getFolderSlugFromPageId,
   getSlugForPageId,
   isCorePageId,
+  isFolderHomePageId,
   PAGE_DIRECTORY,
   resolvePageIdFromPath,
   slugifyPageSegment,
 } from '../data/defaultPages';
 import {
+  buildSiteBackupPayload,
   checkIsAdmin,
   createCustomPage,
+  createFolder,
   deleteCustomPage,
-  fetchAllSiteData,
+  deleteFolder,
+  fetchAllSiteDataForAdmin,
+  restoreSiteBackup,
   savePageConfig,
+  updateFolder,
 } from '../services/pagesService';
 import {
   fetchAllClickCounters,
@@ -51,6 +66,7 @@ import {
   ClickCounterRecord,
   CtaStyle,
   CustomPageSummary,
+  FolderConfig,
   GalleryPhotoItem,
   PAGE_FIELD_LIMITS,
   PageConfig,
@@ -60,19 +76,32 @@ import {
   TrackedButtonKey,
 } from '../types/pages';
 import { AdminClickAnalyticsPanel } from './AdminClickAnalyticsPanel';
+import { AdminFoldersPanel } from './AdminFoldersPanel';
 
 interface AdminEditorModalProps {
   isOpen: boolean;
   initialPageId: PageId;
   pages: Record<PageId, PageConfig>;
+  folders: FolderConfig[];
   customPages: CustomPageSummary[];
   user: User | null;
   authReady: boolean;
   onClose: () => void;
-  onPageSaved: (updated: PageConfig, nextCustomPages?: CustomPageSummary[]) => void;
+  onPageSaved: (
+    updated: PageConfig,
+    nextFolders?: FolderConfig[],
+    nextCustomPages?: CustomPageSummary[],
+  ) => void;
+  onPagesUpdatedBulk: (
+    updatedPagesMap: Record<PageId, PageConfig>,
+    removedPageIds: PageId[],
+    nextFolders: FolderConfig[],
+    nextCustomPages: CustomPageSummary[],
+  ) => void;
   onPageDeleted: (deletedPageId: PageId, nextCustomPages: CustomPageSummary[]) => void;
   onAllSiteDataLoaded: (
     loadedPages: Record<PageId, PageConfig>,
+    loadedFolders: FolderConfig[],
     loadedCustom: CustomPageSummary[],
   ) => void;
   onNavigate: (slug: PageSlug) => void;
@@ -124,31 +153,44 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
   isOpen,
   initialPageId,
   pages,
+  folders,
   customPages,
   user,
   authReady,
   onClose,
   onPageSaved,
+  onPagesUpdatedBulk,
   onPageDeleted,
   onAllSiteDataLoaded,
   onNavigate,
 }) => {
-  const [activeTab, setActiveTab] = useState<'editor' | 'analytics'>('editor');
+  const [activeTab, setActiveTab] = useState<'editor' | 'folders' | 'analytics'>('editor');
   const [selectedPageId, setSelectedPageId] = useState<PageId>(initialPageId);
+  const [folderFilter, setFolderFilter] = useState<string>('all');
+
+  const getPageOrFallback = (pageId: PageId): PageConfig => {
+    if (pages[pageId]) return pages[pageId];
+    if (isCorePageId(pageId)) return DEFAULT_PAGES[pageId];
+    if (isFolderHomePageId(pageId)) {
+      const fSlug = pageId.slice(4);
+      const folderObj = folders.find((f) => f.folderSlug === fSlug);
+      return createDefaultFolderHomePage(fSlug, folderObj?.name || fSlug);
+    }
+    return createDefaultCustomPage(pageId);
+  };
+
   const [draft, setDraft] = useState<PageConfig>(() =>
-    clonePageConfig(
-      pages[initialPageId] ||
-        (isCorePageId(initialPageId)
-          ? DEFAULT_PAGES[initialPageId]
-          : createDefaultCustomPage(initialPageId)),
-    ),
+    clonePageConfig(getPageOrFallback(initialPageId)),
   );
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [checkingRole, setCheckingRole] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+  const [folderBusy, setFolderBusy] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
   const [uploadingGallery, setUploadingGallery] = useState<boolean>(false);
+  const [restoringBackup, setRestoringBackup] = useState<boolean>(false);
+  const [cloudPagesCount, setCloudPagesCount] = useState<number | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
@@ -156,6 +198,9 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
 
   // Dynamic new page creator UI state
   const [showNewPageForm, setShowNewPageForm] = useState<boolean>(false);
+  const [newPageFolderSlug, setNewPageFolderSlug] = useState<string>(
+    folders[0]?.folderSlug || 'puebla',
+  );
   const [newPageName, setNewPageName] = useState<string>('');
   const [newPageSlugInput, setNewPageSlugInput] = useState<string>('');
   const [newPageShowInNav, setNewPageShowInNav] = useState<boolean>(false);
@@ -171,12 +216,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
-
-  const getPageOrFallback = (pageId: PageId): PageConfig => {
-    if (pages[pageId]) return pages[pageId];
-    if (isCorePageId(pageId)) return DEFAULT_PAGES[pageId];
-    return createDefaultCustomPage(pageId);
-  };
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -185,6 +225,8 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
     setFeedback(null);
     setShowNewPageForm(false);
     setConfirmDeletePage(false);
+    const currentFolder = getFolderSlugFromPageId(initialPageId);
+    setNewPageFolderSlug(currentFolder || folders[0]?.folderSlug || 'puebla');
   }, [isOpen, initialPageId]);
 
   useEffect(() => {
@@ -225,9 +267,16 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
 
       if (allowed) {
         try {
-          const { pages: loadedPages, customPages: loadedCustom } =
-            await fetchAllSiteData(initialPageId);
-          if (active) onAllSiteDataLoaded(loadedPages, loadedCustom);
+          const {
+            pages: loadedPages,
+            folders: loadedFolders,
+            customPages: loadedCustom,
+            cloudPagesCount: savedCount,
+          } = await fetchAllSiteDataForAdmin(initialPageId);
+          if (active) {
+            setCloudPagesCount(savedCount);
+            onAllSiteDataLoaded(loadedPages, loadedFolders, loadedCustom);
+          }
         } catch {
           // Keep current state if fetch fails
         }
@@ -252,20 +301,75 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
   }, [isOpen, onClose]);
 
   const allAvailablePages = useMemo(() => {
-    const core = PAGE_DIRECTORY.map((entry) => ({
-      pageId: entry.pageId,
-      slug: entry.slug,
-      label: pages[entry.pageId]?.navLabel?.trim() || entry.shortLabel,
+    const entries: {
+      pageId: PageId;
+      slug: PageSlug;
+      label: string;
+      folderSlug: string | null;
+      isCore: boolean;
+      isFolderHome: boolean;
+    }[] = [];
+
+    // 1. Root presentation page
+    entries.push({
+      pageId: 'home',
+      slug: '/',
+      label: pages.home?.navLabel?.trim() || 'Holistic Spa',
+      folderSlug: null,
       isCore: true,
-    }));
-    const custom = customPages.map((entry) => ({
-      pageId: entry.pageId,
-      slug: entry.slug,
-      label: pages[entry.pageId]?.navLabel?.trim() || entry.navLabel || entry.slug,
-      isCore: false,
-    }));
-    return [...core, ...custom];
-  }, [pages, customPages]);
+      isFolderHome: false,
+    });
+
+    // 2. For each folder: its presentation homepage (/folder), then core landings (for puebla), then custom sub-pages
+    for (const folder of folders) {
+      const homeId = buildFolderHomePageId(folder.folderSlug);
+      const homeSlug = buildFolderHomeSlug(folder.folderSlug);
+      entries.push({
+        pageId: homeId,
+        slug: homeSlug,
+        label: pages[homeId]?.navLabel?.trim() || folder.name,
+        folderSlug: folder.folderSlug,
+        isCore: isCorePageId(homeId),
+        isFolderHome: true,
+      });
+
+      const coreChildren = PAGE_DIRECTORY.filter(
+        (entry) => entry.folderSlug === folder.folderSlug && !entry.isFolderHome,
+      );
+      for (const coreChild of coreChildren) {
+        entries.push({
+          pageId: coreChild.pageId,
+          slug: coreChild.slug,
+          label: pages[coreChild.pageId]?.navLabel?.trim() || coreChild.shortLabel,
+          folderSlug: folder.folderSlug,
+          isCore: true,
+          isFolderHome: false,
+        });
+      }
+
+      const customChildren = customPages.filter((p) => p.folderSlug === folder.folderSlug);
+      for (const child of customChildren) {
+        entries.push({
+          pageId: child.pageId,
+          slug: child.slug,
+          label: pages[child.pageId]?.navLabel?.trim() || child.navLabel || child.slug,
+          folderSlug: folder.folderSlug,
+          isCore: false,
+          isFolderHome: false,
+        });
+      }
+    }
+
+    return entries;
+  }, [pages, folders, customPages]);
+
+  const filteredPages = useMemo(() => {
+    if (folderFilter === 'all') return allAvailablePages;
+    if (folderFilter === '__root__') {
+      return allAvailablePages.filter((p) => p.pageId === 'home');
+    }
+    return allAvailablePages.filter((p) => p.folderSlug === folderFilter);
+  }, [allAvailablePages, folderFilter]);
 
   const counterLookup = useMemo(() => {
     const map = new Map<string, ClickCounterRecord>();
@@ -283,6 +387,8 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
   if (!isOpen) return null;
 
   const isSelectedCore = isCorePageId(selectedPageId);
+  const isSelectedFolderHome = isFolderHomePageId(selectedPageId);
+  const canDeleteSelectedPage = !isSelectedCore && !isSelectedFolderHome;
   const currentSlug = draft.slug || getSlugForPageId(selectedPageId);
   const fullUrl =
     typeof window !== 'undefined' ? `${window.location.origin}${currentSlug}` : currentSlug;
@@ -507,6 +613,93 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
     }));
   };
 
+  // Folder CRUD handlers
+  const handleCreateFolder = async (params: {
+    name: string;
+    slugInput?: string;
+    showInNav: boolean;
+  }) => {
+    if (!user || !isAdmin) return;
+    setFolderBusy(true);
+    setFeedback(null);
+    try {
+      const res = await createFolder(params, user, folders, customPages);
+      onPageSaved(res.homePage, res.folders, res.customPages);
+      setFeedback({
+        type: 'success',
+        text: `Carpeta «${res.folder.name}» creada con portada en /${res.folder.folderSlug}.`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'No se pudo crear la carpeta.',
+      });
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleUpdateFolder = async (
+    oldFolderSlug: string,
+    updates: { name: string; newFolderSlug?: string; showInNav: boolean },
+  ) => {
+    if (!user || !isAdmin) return;
+    setFolderBusy(true);
+    setFeedback(null);
+    try {
+      const res = await updateFolder(
+        oldFolderSlug,
+        updates,
+        user,
+        folders,
+        customPages,
+        pages,
+      );
+      onPagesUpdatedBulk(res.updatedPages, res.removedPageIds, res.folders, res.customPages);
+      if (res.removedPageIds.includes(selectedPageId)) {
+        setSelectedPageId(buildFolderHomePageId(res.folder.folderSlug));
+      }
+      setFeedback({
+        type: 'success',
+        text: `Carpeta «${res.folder.name}» (/${res.folder.folderSlug}) actualizada correctamente.`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'No se pudo actualizar la carpeta.',
+      });
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleDeleteFolder = async (folderSlug: string) => {
+    if (!user || !isAdmin) return;
+    setFolderBusy(true);
+    setFeedback(null);
+    try {
+      const res = await deleteFolder(folderSlug, user, folders, customPages);
+      onPagesUpdatedBulk({}, res.removedPageIds, res.folders, res.customPages);
+      if (res.removedPageIds.includes(selectedPageId)) {
+        setSelectedPageId('home');
+      }
+      if (folderFilter === folderSlug) {
+        setFolderFilter('all');
+      }
+      setFeedback({
+        type: 'success',
+        text: `Carpeta /${folderSlug} y sus páginas interiores eliminadas.`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'No se pudo eliminar la carpeta.',
+      });
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const handleCreateCustomPage = async () => {
     if (!user || !isAdmin) return;
     const trimmedName = newPageName.trim();
@@ -515,21 +708,26 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
       return;
     }
 
+    const targetFolder = newPageFolderSlug || folders[0]?.folderSlug || 'puebla';
     setCreatingPage(true);
     setFeedback(null);
     try {
+      const folderObj = folders.find((f) => f.folderSlug === targetFolder);
       const result = await createCustomPage(
         {
+          folderSlug: targetFolder,
           name: trimmedName,
           slugInput: newPageSlugInput.trim() || trimmedName,
           showInNav: newPageShowInNav,
-          brandHeader: pages.home?.brandHeader || 'PUEBLA',
+          brandHeader: (folderObj?.name || 'HOLISTIC SPA').toUpperCase(),
         },
         user,
+        folders,
         customPages,
       );
-      onPageSaved(result.page, result.customPages);
+      onPageSaved(result.page, result.folders, result.customPages);
       setSelectedPageId(result.page.pageId);
+      setFolderFilter(targetFolder);
       setShowNewPageForm(false);
       setNewPageName('');
       setNewPageSlugInput('');
@@ -556,16 +754,21 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
     setCreatingPhotoPageIdx(photoIdx);
     setFeedback(null);
     try {
+      const currentFolder =
+        getFolderSlugFromPageId(selectedPageId) || folders[0]?.folderSlug || 'puebla';
+      const folderObj = folders.find((f) => f.folderSlug === currentFolder);
       const suggestedName = photo.caption.trim() || `Perfil ${customPages.length + 1}`;
       const created = await createCustomPage(
         {
+          folderSlug: currentFolder,
           name: suggestedName,
           slugInput: suggestedName,
           heroImage: photo.url,
           showInNav: false,
-          brandHeader: pages.home?.brandHeader || draft.brandHeader || 'PUEBLA',
+          brandHeader: (folderObj?.name || draft.brandHeader || 'HOLISTIC SPA').toUpperCase(),
         },
         user,
+        folders,
         customPages,
       );
 
@@ -579,9 +782,22 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
       };
       setDraft(nextDraft);
 
-      const savedCurrent = await savePageConfig(nextDraft, user, created.customPages);
-      onPageSaved(created.page, savedCurrent.customPages || created.customPages);
-      onPageSaved(savedCurrent.page, savedCurrent.customPages || created.customPages);
+      const savedCurrent = await savePageConfig(
+        nextDraft,
+        user,
+        created.folders,
+        created.customPages,
+      );
+      onPageSaved(
+        created.page,
+        savedCurrent.folders || created.folders,
+        savedCurrent.customPages || created.customPages,
+      );
+      onPageSaved(
+        savedCurrent.page,
+        savedCurrent.folders || created.folders,
+        savedCurrent.customPages || created.customPages,
+      );
 
       setFeedback({
         type: 'success',
@@ -598,11 +814,16 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
   };
 
   const handleDeleteCurrentCustomPage = async () => {
-    if (!user || !isAdmin || isSelectedCore) return;
+    if (!user || !isAdmin || !canDeleteSelectedPage) return;
     setDeletingPage(true);
     setFeedback(null);
     try {
-      const nextCustomPages = await deleteCustomPage(selectedPageId, user, customPages);
+      const nextCustomPages = await deleteCustomPage(
+        selectedPageId,
+        user,
+        folders,
+        customPages,
+      );
       onPageDeleted(selectedPageId, nextCustomPages);
       setSelectedPageId('home');
       setConfirmDeletePage(false);
@@ -620,10 +841,66 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
     }
   };
 
+  const handleExportBackup = () => {
+    try {
+      const payload = buildSiteBackupPayload(pages, folders, customPages);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      anchor.href = url;
+      anchor.download = `holisticspa-respaldo-${stamp}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      setFeedback({
+        type: 'success',
+        text: 'Respaldo descargado en formato JSON con todas las carpetas y páginas.',
+      });
+    } catch {
+      setFeedback({ type: 'error', text: 'No se pudo generar el archivo de respaldo.' });
+    }
+  };
+
+  const handleImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user || !isAdmin) return;
+    setRestoringBackup(true);
+    setFeedback(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const restored = await restoreSiteBackup(parsed, user);
+      onAllSiteDataLoaded(restored.pages, restored.folders, restored.customPages);
+      setCloudPagesCount(restored.restoredCount);
+      setFeedback({
+        type: 'success',
+        text: `Respaldo restaurado en la nube (${restored.restoredCount} páginas y ${restored.folders.length} carpetas).`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'No se pudo restaurar el respaldo.',
+      });
+    } finally {
+      setRestoringBackup(false);
+      if (backupInputRef.current) backupInputRef.current.value = '';
+    }
+  };
+
   const handleResetDefaults = () => {
     const def = isCorePageId(selectedPageId)
       ? DEFAULT_PAGES[selectedPageId]
-      : createDefaultCustomPage(selectedPageId);
+      : isFolderHomePageId(selectedPageId)
+        ? createDefaultFolderHomePage(
+            selectedPageId.slice(4),
+            folders.find((f) => f.folderSlug === selectedPageId.slice(4))?.name ||
+              selectedPageId.slice(4),
+          )
+        : createDefaultCustomPage(selectedPageId);
     setDraft(clonePageConfig(def));
     setFeedback({
       type: 'success',
@@ -638,8 +915,8 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
     setSaving(true);
     setFeedback(null);
     try {
-      const result = await savePageConfig(draft, user, customPages);
-      onPageSaved(result.page, result.customPages);
+      const result = await savePageConfig(draft, user, folders, customPages);
+      onPageSaved(result.page, result.folders, result.customPages);
       setFeedback({
         type: 'success',
         text: `Cambios publicados correctamente en ${result.page.slug}.`,
@@ -690,6 +967,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
   };
 
   const previewSlugSegment = slugifyPageSegment(newPageSlugInput || newPageName);
+  const previewPhoneHref = formatPhoneHref(draft.phoneNumber);
 
   return (
     <div
@@ -709,7 +987,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
               Panel de Administración
             </h2>
             <p className="text-xs text-neutral-400 truncate">
-              Edita portadas, añade páginas vinculadas a la galería y revisa contadores de clics
+              Gestiona carpetas, portadas, botones de contacto, llamadas, galerías y contadores
             </p>
           </div>
 
@@ -726,7 +1004,28 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>Editor de Páginas</span>
+                  <span>Páginas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('folders')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    activeTab === 'folders'
+                      ? 'bg-amber-500 text-neutral-950'
+                      : 'text-neutral-300 hover:text-white'
+                  }`}
+                >
+                  <Folder className="w-3.5 h-3.5" />
+                  <span>Carpetas</span>
+                  <span
+                    className={`tabular-nums px-1.5 py-0.2 rounded text-[11px] ${
+                      activeTab === 'folders'
+                        ? 'bg-neutral-950/20 text-neutral-950'
+                        : 'bg-neutral-950 text-amber-300'
+                    }`}
+                  >
+                    {folders.length}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -790,8 +1089,8 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
             <div className="space-y-2">
               <h3 className="text-lg font-semibold text-white">Acceso de Administrador</h3>
               <p className="text-sm text-neutral-400 leading-relaxed">
-                Inicia sesión con la cuenta de administrador autorizada para gestionar las páginas,
-                la galería interactiva y ver o reiniciar los contadores de clics.
+                Inicia sesión con la cuenta de administrador autorizada para gestionar carpetas,
+                páginas, botones de contacto, galerías y contadores de clics.
               </p>
             </div>
             {feedback?.type === 'error' ? (
@@ -827,7 +1126,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
             {/* Mobile Workspace Mode Switcher */}
-            <div className="sm:hidden px-5 py-2.5 border-b border-neutral-800 bg-neutral-950 flex items-center gap-2 shrink-0">
+            <div className="sm:hidden px-4 py-2.5 border-b border-neutral-800 bg-neutral-950 flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setActiveTab('editor')}
@@ -838,7 +1137,19 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>Editor</span>
+                <span>Páginas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('folders')}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                  activeTab === 'folders'
+                    ? 'bg-amber-500 text-neutral-950'
+                    : 'bg-neutral-900 text-neutral-300 border border-neutral-800'
+                }`}
+              >
+                <Folder className="w-3.5 h-3.5" />
+                <span>Carpetas ({folders.length})</span>
               </button>
               <button
                 type="button"
@@ -853,7 +1164,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                 }`}
               >
                 <BarChart3 className="w-3.5 h-3.5" />
-                <span>Contadores ({totalSiteClicks})</span>
+                <span>Clics ({totalSiteClicks})</span>
               </button>
             </div>
 
@@ -870,9 +1181,35 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
               </div>
             ) : null}
 
-            {activeTab === 'analytics' ? (
+            {activeTab === 'folders' ? (
+              <AdminFoldersPanel
+                folders={folders}
+                customPages={customPages}
+                pages={pages}
+                busy={folderBusy}
+                onCreateFolder={handleCreateFolder}
+                onUpdateFolder={handleUpdateFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onEditFolderHome={(folderSlug) => {
+                  setFolderFilter(folderSlug);
+                  setSelectedPageId(buildFolderHomePageId(folderSlug));
+                  setActiveTab('editor');
+                }}
+                onStartNewPageInFolder={(folderSlug) => {
+                  setFolderFilter(folderSlug);
+                  setNewPageFolderSlug(folderSlug);
+                  setShowNewPageForm(true);
+                  setActiveTab('editor');
+                }}
+                onOpenFolderUrl={(slug) => {
+                  onNavigate(slug);
+                  onClose();
+                }}
+              />
+            ) : activeTab === 'analytics' ? (
               <AdminClickAnalyticsPanel
                 pages={pages}
+                folders={folders}
                 customPages={customPages}
                 counters={clickCounters}
                 loading={loadingCounters}
@@ -887,32 +1224,108 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
               />
             ) : (
               <>
-                {/* Page Selector Strip + New Page Creator */}
-                <div className="px-5 sm:px-7 py-3 border-b border-neutral-800 bg-neutral-900/50 space-y-3 shrink-0">
-                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                {/* Folder Filter + Page Selector Strip + New Page Creator */}
+                <div className="px-5 sm:px-7 py-3 border-b border-neutral-800 bg-neutral-900/50 space-y-2.5 shrink-0">
+                  {/* Folder filter chips */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setFolderFilter('all')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          folderFilter === 'all'
+                            ? 'bg-neutral-200 text-neutral-950'
+                            : 'bg-neutral-950 text-neutral-400 hover:text-white border border-neutral-800'
+                        }`}
+                      >
+                        Todas ({allAvailablePages.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFolderFilter('__root__');
+                          setSelectedPageId('home');
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          folderFilter === '__root__'
+                            ? 'bg-neutral-200 text-neutral-950 font-semibold'
+                            : 'bg-neutral-950 text-neutral-400 hover:text-white border border-neutral-800'
+                        }`}
+                      >
+                        Inicio (/)
+                      </button>
+                      {folders.map((folder) => {
+                        const activeFolder = folderFilter === folder.folderSlug;
+                        return (
+                          <button
+                            key={folder.folderSlug}
+                            type="button"
+                            onClick={() => setFolderFilter(folder.folderSlug)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              activeFolder
+                                ? 'bg-neutral-200 text-neutral-950 font-semibold'
+                                : 'bg-neutral-950 text-neutral-400 hover:text-white border border-neutral-800'
+                            }`}
+                          >
+                            <Folder className="w-3 h-3" />
+                            <span>{folder.name}</span>
+                            <span className="opacity-70 font-mono">/{folder.folderSlug}</span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('folders')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold text-amber-300 border border-dashed border-amber-500/40 hover:bg-amber-500/10 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <FolderPlus className="w-3 h-3" />
+                        <span>Carpetas</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Page tabs + URL Actions */}
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
-                      {allAvailablePages.map((entry) => {
+                      {filteredPages.map((entry) => {
                         const active = entry.pageId === selectedPageId;
                         return (
                           <button
                             key={entry.pageId}
                             type="button"
                             onClick={() => setSelectedPageId(entry.pageId)}
-                            className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               active
                                 ? 'bg-amber-500 text-neutral-950'
                                 : 'bg-neutral-900 text-neutral-300 hover:text-white border border-neutral-800'
                             }`}
                           >
-                            {entry.label}
+                            {entry.isFolderHome ? (
+                              <Folder className="w-3 h-3 opacity-80" />
+                            ) : null}
+                            <span>{entry.label}</span>
+                            {entry.isFolderHome ? (
+                              <span
+                                className={`text-[10px] font-mono ${
+                                  active ? 'text-neutral-950/75' : 'text-amber-300/80'
+                                }`}
+                              >
+                                Portada
+                              </span>
+                            ) : null}
                           </button>
                         );
                       })}
 
                       <button
                         type="button"
-                        onClick={() => setShowNewPageForm((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-dashed border-amber-500/60 text-amber-300 hover:bg-amber-500/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        onClick={() => {
+                          if (!showNewPageForm && folderFilter !== 'all' && folderFilter !== '__root__') {
+                            setNewPageFolderSlug(folderFilter);
+                          }
+                          setShowNewPageForm((prev) => !prev);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-dashed border-amber-500/60 text-amber-300 hover:bg-amber-500/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <FilePlus2 className="w-3.5 h-3.5" />
                         <span>Nueva página</span>
@@ -954,10 +1367,26 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Inline New Custom Page Creator */}
+                  {/* Inline New Custom Page Creator (Folder-aware) */}
                   {showNewPageForm ? (
                     <div className="p-4 rounded-xl border border-amber-500/35 bg-neutral-950 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                      <div className="sm:col-span-4">
+                      <div className="sm:col-span-3">
+                        <label className="block text-[11px] font-medium text-neutral-300 mb-1">
+                          Carpeta destino
+                        </label>
+                        <select
+                          value={newPageFolderSlug}
+                          onChange={(e) => setNewPageFolderSlug(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-xs text-amber-200 focus:outline-none focus:border-amber-400"
+                        >
+                          {folders.map((folder) => (
+                            <option key={folder.folderSlug} value={folder.folderSlug}>
+                              {folder.name} (/{folder.folderSlug})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="sm:col-span-3">
                         <label className="block text-[11px] font-medium text-neutral-300 mb-1">
                           Nombre de la nueva página
                         </label>
@@ -970,13 +1399,13 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                           className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-amber-400"
                         />
                       </div>
-                      <div className="sm:col-span-4">
+                      <div className="sm:col-span-3">
                         <label className="block text-[11px] font-medium text-neutral-300 mb-1">
                           Ruta personalizada (opcional)
                         </label>
                         <div className="flex items-center rounded-lg bg-neutral-900 border border-neutral-800 focus-within:border-amber-400 overflow-hidden">
-                          <span className="px-2.5 text-[11px] font-mono text-neutral-500 shrink-0">
-                            /puebla/
+                          <span className="px-2 text-[11px] font-mono text-neutral-500 shrink-0">
+                            /{newPageFolderSlug}/
                           </span>
                           <input
                             type="text"
@@ -984,25 +1413,25 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             value={newPageSlugInput}
                             onChange={(e) => setNewPageSlugInput(e.target.value)}
                             placeholder={previewSlugSegment || 'nueva-pagina'}
-                            className="w-full py-2 pr-2.5 bg-transparent text-xs font-mono text-amber-200 focus:outline-none"
+                            className="w-full py-2 pr-2 bg-transparent text-xs font-mono text-amber-200 focus:outline-none"
                           />
                         </div>
                       </div>
-                      <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-2 text-xs text-neutral-300 cursor-pointer select-none">
+                      <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer select-none">
                           <input
                             type="checkbox"
                             checked={newPageShowInNav}
                             onChange={(e) => setNewPageShowInNav(e.target.checked)}
                             className="rounded border-neutral-700 bg-neutral-900 accent-amber-500"
                           />
-                          <span>En menú superior</span>
+                          <span>En menú</span>
                         </label>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => setShowNewPageForm(false)}
-                            className="px-3 py-2 rounded-lg border border-neutral-800 text-xs text-neutral-400 hover:text-white cursor-pointer"
+                            className="px-2.5 py-2 rounded-lg border border-neutral-800 text-xs text-neutral-400 hover:text-white cursor-pointer"
                           >
                             Cancelar
                           </button>
@@ -1010,9 +1439,9 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             type="button"
                             onClick={() => void handleCreateCustomPage()}
                             disabled={creatingPage}
-                            className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+                            className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 text-xs font-bold cursor-pointer disabled:opacity-50"
                           >
-                            {creatingPage ? 'Creando...' : 'Crear página'}
+                            {creatingPage ? 'Creando...' : 'Crear'}
                           </button>
                         </div>
                       </div>
@@ -1111,7 +1540,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-semibold text-white">02. Textos y Etiquetas</h3>
-                        {!isSelectedCore ? (
+                        {selectedPageId !== 'home' ? (
                           <label className="inline-flex items-center gap-2 text-xs text-neutral-300 cursor-pointer select-none">
                             <input
                               type="checkbox"
@@ -1129,14 +1558,14 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-                            Título del encabezado (ej. PUEBLA)
+                            Título del encabezado (ej. HOLISTIC SPA / PUEBLA)
                           </label>
                           <input
                             type="text"
                             maxLength={PAGE_FIELD_LIMITS.brandHeader}
                             value={draft.brandHeader}
                             onChange={(e) => setDraft({ ...draft, brandHeader: e.target.value })}
-                            placeholder="PUEBLA"
+                            placeholder="HOLISTIC SPA"
                             className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-900 border border-neutral-800 text-sm font-semibold text-white focus:outline-none focus:border-amber-400"
                           />
                         </div>
@@ -1245,87 +1674,193 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
 
                     <hr className="border-neutral-800/80" />
 
-                    {/* 3. Primary Call to Action */}
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-white">
-                          03. Botón de Acción Principal (WhatsApp / Enlace Directo)
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTab('analytics');
-                            void loadClickCounters();
-                          }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-neutral-800 bg-neutral-900 text-[11px] text-emerald-300 hover:border-emerald-500/60 transition-colors cursor-pointer tabular-nums"
-                        >
-                          <BarChart3 className="w-3 h-3" />
-                          <span>{getCountForButton('primary_cta')} clics</span>
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {CTA_STYLE_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => setDraft({ ...draft, ctaStyle: opt.value })}
-                            className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                              draft.ctaStyle === opt.value
-                                ? 'border-amber-400 bg-neutral-900 text-white'
-                                : 'border-neutral-800 bg-neutral-950 text-neutral-400 hover:text-neutral-200'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-                            Texto principal del botón
-                          </label>
-                          <input
-                            type="text"
-                            maxLength={PAGE_FIELD_LIMITS.primaryBtnText}
-                            value={draft.primaryBtnText}
-                            onChange={(e) =>
-                              setDraft({ ...draft, primaryBtnText: e.target.value })
-                            }
-                            placeholder="WhatsApp"
-                            className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-900 border border-neutral-800 text-sm font-semibold text-white focus:outline-none focus:border-amber-400"
-                          />
+                    {/* 3. Primary Contact Button + Phone Call Button */}
+                    <div className="space-y-5">
+                      {/* 3A. Primary Contact CTA */}
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-white">
+                            03. Botón Principal de Contacto (WhatsApp / Enlace Directo)
+                          </h3>
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveTab('analytics');
+                                void loadClickCounters();
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-neutral-800 bg-neutral-900 text-[11px] text-emerald-300 hover:border-emerald-500/60 transition-colors cursor-pointer tabular-nums"
+                            >
+                              <BarChart3 className="w-3 h-3" />
+                              <span>{getCountForButton('primary_cta')} clics</span>
+                            </button>
+                            <label className="inline-flex items-center gap-2 text-xs text-neutral-200 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={draft.showPrimaryBtn}
+                                onChange={(e) =>
+                                  setDraft({ ...draft, showPrimaryBtn: e.target.checked })
+                                }
+                                className="rounded border-neutral-700 bg-neutral-900 accent-amber-500"
+                              />
+                              <span>Habilitar botón</span>
+                            </label>
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-                            Subtexto del botón
-                          </label>
-                          <input
-                            type="text"
-                            maxLength={PAGE_FIELD_LIMITS.primaryBtnSub}
-                            value={draft.primaryBtnSub}
-                            onChange={(e) =>
-                              setDraft({ ...draft, primaryBtnSub: e.target.value })
-                            }
-                            placeholder="Platiquemos por WhatsApp"
-                            className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-900 border border-neutral-800 text-sm text-white focus:outline-none focus:border-amber-400"
-                          />
-                        </div>
+
+                        {draft.showPrimaryBtn ? (
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                              {CTA_STYLE_OPTIONS.map((opt) => (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => setDraft({ ...draft, ctaStyle: opt.value })}
+                                  className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                                    draft.ctaStyle === opt.value
+                                      ? 'border-amber-400 bg-neutral-900 text-white'
+                                      : 'border-neutral-800 bg-neutral-950 text-neutral-400 hover:text-neutral-200'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div>
+                                <label className="block text-xs font-medium text-neutral-300 mb-1.5">
+                                  Texto principal del botón
+                                </label>
+                                <input
+                                  type="text"
+                                  maxLength={PAGE_FIELD_LIMITS.primaryBtnText}
+                                  value={draft.primaryBtnText}
+                                  onChange={(e) =>
+                                    setDraft({ ...draft, primaryBtnText: e.target.value })
+                                  }
+                                  placeholder="WhatsApp"
+                                  className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-900 border border-neutral-800 text-sm font-semibold text-white focus:outline-none focus:border-amber-400"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-neutral-300 mb-1.5">
+                                  Subtexto del botón
+                                </label>
+                                <input
+                                  type="text"
+                                  maxLength={PAGE_FIELD_LIMITS.primaryBtnSub}
+                                  value={draft.primaryBtnSub}
+                                  onChange={(e) =>
+                                    setDraft({ ...draft, primaryBtnSub: e.target.value })
+                                  }
+                                  placeholder="Platiquemos por WhatsApp"
+                                  className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-900 border border-neutral-800 text-sm text-white focus:outline-none focus:border-amber-400"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-medium text-emerald-300 mb-1.5">
+                                Enlace directo (wa.link, wa.me, t.me o URL externa)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={PAGE_FIELD_LIMITS.primaryBtnUrl}
+                                value={draft.primaryBtnUrl}
+                                onChange={(e) =>
+                                  setDraft({ ...draft, primaryBtnUrl: e.target.value })
+                                }
+                                placeholder="https://wa.me/522220000000"
+                                className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-900 border border-emerald-500/40 text-sm font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-neutral-500">
+                            El botón principal de contacto está deshabilitado en esta página y no se
+                            mostrará en portada ni en la barra superior.
+                          </p>
+                        )}
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-300 mb-1.5">
-                          Enlace directo (wa.link, wa.me, t.me o URL externa)
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={PAGE_FIELD_LIMITS.primaryBtnUrl}
-                          value={draft.primaryBtnUrl}
-                          onChange={(e) => setDraft({ ...draft, primaryBtnUrl: e.target.value })}
-                          placeholder="https://wa.me/522220000000"
-                          className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-900 border border-emerald-500/40 text-sm font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
-                        />
+                      {/* 3B. Optional Phone Call Button */}
+                      <div className="p-4 rounded-xl border border-neutral-800 bg-neutral-900/40 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                            <Phone className="w-4 h-4 text-emerald-400" />
+                            <span>Botón para Llamar por Teléfono</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveTab('analytics');
+                                void loadClickCounters();
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-neutral-800 bg-neutral-950 text-[11px] text-sky-300 hover:border-sky-500/60 transition-colors cursor-pointer tabular-nums"
+                            >
+                              <BarChart3 className="w-3 h-3" />
+                              <span>{getCountForButton('phone_cta')} clics</span>
+                            </button>
+                            <label className="inline-flex items-center gap-2 text-xs text-neutral-200 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={draft.showPhoneBtn}
+                                onChange={(e) =>
+                                  setDraft({ ...draft, showPhoneBtn: e.target.checked })
+                                }
+                                className="rounded border-neutral-700 bg-neutral-900 accent-amber-500"
+                              />
+                              <span>Habilitar llamada</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        {draft.showPhoneBtn ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs font-medium text-neutral-300 mb-1.5">
+                                Texto del botón de llamada
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={PAGE_FIELD_LIMITS.phoneBtnText}
+                                value={draft.phoneBtnText}
+                                onChange={(e) =>
+                                  setDraft({ ...draft, phoneBtnText: e.target.value })
+                                }
+                                placeholder="Llamar ahora"
+                                className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800 text-sm text-white focus:outline-none focus:border-amber-400"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-neutral-300 mb-1.5">
+                                Número de teléfono (con lada)
+                              </label>
+                              <input
+                                type="tel"
+                                maxLength={PAGE_FIELD_LIMITS.phoneNumber}
+                                value={draft.phoneNumber}
+                                onChange={(e) =>
+                                  setDraft({ ...draft, phoneNumber: e.target.value })
+                                }
+                                placeholder="+52 222 123 4567"
+                                className="w-full px-3.5 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800 text-sm font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
+                              />
+                              {previewPhoneHref ? (
+                                <p className="text-[11px] text-neutral-500 font-mono mt-1">
+                                  Enlace directo: {previewPhoneHref}
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-neutral-500">
+                            Activa esta opción para mostrar un botón de llamada telefónica directa
+                            junto al contacto principal.
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1335,9 +1870,9 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                     <div className="space-y-4">
                       <div className="flex items-center justify-between gap-4">
                         <h3 className="text-sm font-semibold text-white">
-                          04. Pie de Página y Enlaces Oficiales
+                          04. Pie de Página y Botones de Contacto / Redes
                         </h3>
-                        <label className="inline-flex items-center gap-2 text-xs text-neutral-300 cursor-pointer select-none">
+                        <label className="inline-flex items-center gap-2 text-xs text-neutral-200 cursor-pointer select-none">
                           <input
                             type="checkbox"
                             checked={draft.showSocialBar}
@@ -1346,7 +1881,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             }
                             className="rounded border-neutral-700 bg-neutral-900 accent-amber-500"
                           />
-                          <span>Mostrar barra de redes</span>
+                          <span>Habilitar botones de redes y contacto</span>
                         </label>
                       </div>
 
@@ -1499,7 +2034,12 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             })}
                           </div>
                         </div>
-                      ) : null}
+                      ) : (
+                        <p className="text-xs text-neutral-500">
+                          La barra inferior de redes y botones de contacto está deshabilitada en
+                          esta página.
+                        </p>
+                      )}
                     </div>
 
                     <hr className="border-neutral-800/80" />
@@ -1510,7 +2050,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                         <h3 className="text-sm font-semibold text-white">
                           05. Galería de Fotos y Enlaces por Imagen
                         </h3>
-                        <label className="inline-flex items-center gap-2 text-xs text-neutral-300 cursor-pointer select-none">
+                        <label className="inline-flex items-center gap-2 text-xs text-neutral-200 cursor-pointer select-none">
                           <input
                             type="checkbox"
                             checked={draft.showGallery}
@@ -1589,8 +2129,8 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             <div className="p-5 rounded-xl border border-dashed border-neutral-800 bg-neutral-900/30 text-center space-y-2">
                               <p className="text-xs text-neutral-400">
                                 Aún no hay fotos en la galería de esta página. Sube fotos desde tu
-                                dispositivo y opcionalmente vincula cada imagen a una página del
-                                sitio o crea una página nueva para ella.
+                                dispositivo y opcionalmente vincula cada imagen a una carpeta, a una
+                                página del sitio o crea una página nueva para ella.
                               </p>
                             </div>
                           ) : (
@@ -1674,15 +2214,43 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                                               }}
                                               className="w-full py-2 bg-transparent text-xs text-amber-200 focus:outline-none"
                                             >
-                                              <option value="" className="bg-neutral-950 text-neutral-300">
+                                              <option
+                                                value=""
+                                                className="bg-neutral-950 text-neutral-300"
+                                              >
                                                 Al hacer clic: solo ampliar imagen
                                               </option>
                                               <optgroup
-                                                label="Páginas del sitio"
+                                                label="Portadas y Directorios"
                                                 className="bg-neutral-950 text-neutral-400"
                                               >
                                                 {allAvailablePages
-                                                  .filter((p) => p.pageId !== selectedPageId)
+                                                  .filter(
+                                                    (p) =>
+                                                      p.pageId !== selectedPageId &&
+                                                      (p.pageId === 'home' || p.isFolderHome),
+                                                  )
+                                                  .map((p) => (
+                                                    <option
+                                                      key={p.pageId}
+                                                      value={p.slug}
+                                                      className="bg-neutral-950 text-white"
+                                                    >
+                                                      Ir a: {p.label} ({p.slug})
+                                                    </option>
+                                                  ))}
+                                              </optgroup>
+                                              <optgroup
+                                                label="Páginas interiores"
+                                                className="bg-neutral-950 text-neutral-400"
+                                              >
+                                                {allAvailablePages
+                                                  .filter(
+                                                    (p) =>
+                                                      p.pageId !== selectedPageId &&
+                                                      p.pageId !== 'home' &&
+                                                      !p.isFolderHome,
+                                                  )
                                                   .map((p) => (
                                                     <option
                                                       key={p.pageId}
@@ -1785,15 +2353,14 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                         </div>
                       ) : (
                         <p className="text-xs text-neutral-500">
-                          La galería está oculta en esta página. Actívala para mostrar fotos
-                          debajo de la portada y, si lo deseas, enlazar cada imagen a su propia
-                          página personalizable.
+                          La galería está oculta en esta página. Actívala para mostrar fotos debajo
+                          de la portada y enlazar cada imagen a una carpeta o página personalizable.
                         </p>
                       )}
                     </div>
 
-                    {/* Delete Custom Page Danger Zone (Custom pages only) */}
-                    {!isSelectedCore ? (
+                    {/* Delete Custom Page Danger Zone (Custom sub-pages only) */}
+                    {canDeleteSelectedPage ? (
                       <>
                         <hr className="border-neutral-800/80" />
                         <div className="p-4 rounded-xl border border-red-900/50 bg-red-950/20 flex flex-wrap items-center justify-between gap-3">
@@ -1875,7 +2442,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             <div className="font-display-editorial text-2xl sm:text-3xl font-bold text-white leading-none">
                               {draft.title || 'Sin título'}
                             </div>
-                            {(draft.brandTag || draft.loungeTag) ? (
+                            {draft.brandTag || draft.loungeTag ? (
                               <div className="flex items-baseline gap-2 mt-1">
                                 {draft.brandTag ? (
                                   <span className="font-script-editorial text-xl text-amber-400 font-bold">
@@ -1897,10 +2464,11 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             </p>
                           ) : null}
 
-                          {draft.primaryBtnText ? (
-                            <div className="pt-1">
+                          {/* Action Buttons Preview */}
+                          <div className="pt-1 flex flex-wrap items-center gap-2">
+                            {draft.showPrimaryBtn && draft.primaryBtnText ? (
                               <div
-                                className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-lg text-xs font-bold ${getPreviewCtaClass(
+                                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold ${getPreviewCtaClass(
                                   draft.ctaStyle,
                                 )}`}
                               >
@@ -1920,8 +2488,15 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                                   ) : null}
                                 </div>
                               </div>
-                            </div>
-                          ) : null}
+                            ) : null}
+
+                            {draft.showPhoneBtn && previewPhoneHref ? (
+                              <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/25 bg-neutral-950/75 text-white text-xs font-semibold">
+                                <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>{draft.phoneBtnText || 'Llamar ahora'}</span>
+                              </div>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
 
@@ -1974,15 +2549,24 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                           <span className="text-xs font-semibold text-neutral-200">
                             Rutas activas ({allAvailablePages.length})
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => setShowNewPageForm(true)}
-                            className="text-[11px] text-amber-300 hover:text-amber-200 font-medium cursor-pointer"
-                          >
-                            + Añadir
-                          </button>
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('folders')}
+                              className="text-[11px] text-neutral-400 hover:text-amber-300 font-medium cursor-pointer"
+                            >
+                              Carpetas
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowNewPageForm(true)}
+                              className="text-[11px] text-amber-300 hover:text-amber-200 font-medium cursor-pointer"
+                            >
+                              + Página
+                            </button>
+                          </div>
                         </div>
-                        <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
                           {allAvailablePages.map((entry) => (
                             <div
                               key={entry.pageId}
@@ -1991,19 +2575,62 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setSelectedPageId(entry.pageId)}
-                                className={`text-left truncate cursor-pointer transition-colors ${
+                                className={`text-left truncate cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                                   entry.pageId === selectedPageId
                                     ? 'text-amber-300 font-semibold'
                                     : 'text-neutral-400 hover:text-neutral-200'
                                 }`}
                               >
-                                {entry.label}
+                                {entry.isFolderHome ? (
+                                  <Folder className="w-3 h-3 shrink-0 opacity-75" />
+                                ) : null}
+                                <span className="truncate">{entry.label}</span>
                               </button>
                               <span className="font-mono text-[11px] text-neutral-500 shrink-0">
                                 {entry.slug}
                               </span>
                             </div>
                           ))}
+                        </div>
+                      </div>
+
+                      {/* Cloud Backup & Restore Controls */}
+                      <div className="p-3.5 rounded-xl border border-neutral-800/80 bg-neutral-950 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-neutral-200">
+                            Respaldo en la nube
+                          </span>
+                          <span className="text-[11px] text-emerald-400 tabular-nums">
+                            {cloudPagesCount !== null
+                              ? `${cloudPagesCount} pág. guardadas`
+                              : 'Firestore activo'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            ref={backupInputRef}
+                            type="file"
+                            accept="application/json,.json"
+                            onChange={handleImportBackupFile}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleExportBackup}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-800 bg-neutral-900 text-xs text-neutral-200 hover:border-amber-400/60 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Exportar JSON</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => backupInputRef.current?.click()}
+                            disabled={restoringBackup}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-800 bg-neutral-900 text-xs text-neutral-200 hover:border-amber-400/60 hover:text-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>{restoringBackup ? 'Restaurando...' : 'Restaurar JSON'}</span>
+                          </button>
                         </div>
                       </div>
 

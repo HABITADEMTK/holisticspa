@@ -2,19 +2,19 @@
   "entities": {
     "PageConfig": {
       "title": "PageConfig",
-      "description": "Customizable configuration for the presentation homepage, the five Puebla landing pages, and any admin-created custom pages.",
+      "description": "Customizable configuration for the root homepage, per-folder presentation pages (/folder), and pages inside any folder (/folder/page).",
       "type": "object",
       "properties": {
         "pageId": {
           "type": "string",
-          "maxLength": 40,
-          "pattern": "^(home|puebla_[a-z0-9][a-z0-9\\-]{0,31})$",
+          "maxLength": 60,
+          "pattern": "^(home|dir_[a-z0-9][a-z0-9\\-]{0,23}|[a-z0-9][a-z0-9\\-]{0,23}_[a-z0-9][a-z0-9\\-]{0,31})$",
           "description": "Identifier matching the Firestore document ID."
         },
         "slug": {
           "type": "string",
-          "maxLength": 40,
-          "pattern": "^(/|/puebla/[a-z0-9][a-z0-9\\-]{0,31})$",
+          "maxLength": 64,
+          "pattern": "^(/|/[a-z0-9][a-z0-9\\-]{0,23}(/[a-z0-9][a-z0-9\\-]{0,31})?)$",
           "description": "URL path for this page."
         },
         "seoTitle": {
@@ -66,6 +66,10 @@
           "maxLength": 600,
           "description": "Introductory editorial paragraph."
         },
+        "showPrimaryBtn": {
+          "type": "boolean",
+          "description": "Toggle to enable or disable the primary contact CTA button."
+        },
         "primaryBtnText": {
           "type": "string",
           "maxLength": 60,
@@ -86,6 +90,20 @@
           "enum": ["whatsapp", "amber", "obsidian", "telegram"],
           "maxLength": 20,
           "description": "Visual accent style for the primary button."
+        },
+        "showPhoneBtn": {
+          "type": "boolean",
+          "description": "Toggle to enable or disable the phone call button."
+        },
+        "phoneBtnText": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Label for the phone call button."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Phone number dialed via tel: when the phone button is clicked."
         },
         "secondaryLinkText": {
           "type": "string",
@@ -152,10 +170,14 @@
         "brandTag",
         "loungeTag",
         "subtitle",
+        "showPrimaryBtn",
         "primaryBtnText",
         "primaryBtnSub",
         "primaryBtnUrl",
         "ctaStyle",
+        "showPhoneBtn",
+        "phoneBtnText",
+        "phoneNumber",
         "secondaryLinkText",
         "secondaryLinkUrl",
         "footerNote",
@@ -171,12 +193,16 @@
     },
     "SiteDirectory": {
       "title": "SiteDirectory",
-      "description": "Publicly readable directory manifest listing admin-created custom pages so navigation and links resolve without scanning the pages collection.",
+      "description": "Publicly readable directory manifest listing admin-configured folders and custom pages.",
       "type": "object",
       "properties": {
+        "folders": {
+          "type": "array",
+          "description": "Bounded list of up to 20 folder definitions ({ folderSlug, name, showInNav })."
+        },
         "customPages": {
           "type": "array",
-          "description": "Bounded list of up to 40 custom page summaries ({ pageId, slug, navLabel, showInNav })."
+          "description": "Bounded list of up to 80 custom page summaries ({ pageId, folderSlug, slug, navLabel, showInNav })."
         },
         "updatedBy": {
           "type": "string",
@@ -189,29 +215,29 @@
           "description": "Server timestamp of the last update."
         }
       },
-      "required": ["customPages", "updatedBy", "updatedAt"]
+      "required": ["folders", "customPages", "updatedBy", "updatedAt"]
     },
     "ClickCounter": {
       "title": "ClickCounter",
-      "description": "Per-button click counter for WhatsApp, Instagram, Telegram, and configurable CTA links. Increment-only (+1) for public visitors; read and manual reset strictly restricted to the verified admin.",
+      "description": "Per-button click counter for WhatsApp, Instagram, Telegram, Phone, and configurable CTA links. Increment-only (+1) for public visitors; read and manual reset strictly restricted to the verified admin.",
       "type": "object",
       "properties": {
         "counterId": {
           "type": "string",
-          "maxLength": 96,
-          "pattern": "^[a-z0-9][a-z0-9_\\-]{2,95}$",
+          "maxLength": 120,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]{2,119}$",
           "description": "Deterministic ID formatted as <pageId>__<buttonKey>."
         },
         "pageId": {
           "type": "string",
-          "maxLength": 40,
-          "pattern": "^(home|puebla_[a-z0-9][a-z0-9\\-]{0,31})$",
+          "maxLength": 60,
+          "pattern": "^(home|dir_[a-z0-9][a-z0-9\\-]{0,23}|[a-z0-9][a-z0-9\\-]{0,23}_[a-z0-9][a-z0-9\\-]{0,31})$",
           "description": "Identifier of the page where the button lives."
         },
         "buttonKey": {
           "type": "string",
           "maxLength": 32,
-          "pattern": "^(primary_cta|secondary_link|social_[0-7])$",
+          "pattern": "^(primary_cta|phone_cta|secondary_link|social_[0-7])$",
           "description": "Button slot identifier within the page."
         },
         "label": {
@@ -222,7 +248,7 @@
         "platform": {
           "type": "string",
           "maxLength": 30,
-          "description": "Platform identifier (whatsapp, instagram, telegram, amber, web, etc.)."
+          "description": "Platform identifier (whatsapp, instagram, telegram, phone, amber, web, etc.)."
         },
         "url": {
           "type": "string",
@@ -297,13 +323,13 @@
       "schema": {
         "$ref": "#/entities/PageConfig"
       },
-      "description": "Publicly readable (single-doc get) editorial page configurations for home, puebla_landing1..5, and admin-created custom pages. Strictly admin-writable."
+      "description": "Publicly readable (single-doc get) editorial page configurations for home, folder presentation pages (dir_<folder>), and folder sub-pages (<folder>_<page>). Strictly admin-writable."
     },
     "/site/{docId}": {
       "schema": {
         "$ref": "#/entities/SiteDirectory"
       },
-      "description": "Publicly readable (single-doc get for docId == 'directory') manifest of custom admin-created pages. Strictly admin-writable."
+      "description": "Publicly readable (single-doc get for docId == 'directory') manifest of folders and custom pages. Strictly admin-writable."
     },
     "/clickCounters/{counterId}": {
       "schema": {

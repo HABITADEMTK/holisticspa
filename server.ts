@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -49,18 +50,55 @@ function findPublicPath(): string {
   return candidates[0];
 }
 
-function resolveUploadsDir(): string {
-  const target = path.join(findPublicPath(), 'uploads');
+function canWriteDirectory(dir: string): boolean {
   try {
-    fs.mkdirSync(target, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, `.write_probe_${process.pid}`);
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves a persistent uploads directory OUTSIDE the ephemeral Hostinger release folder
+ * (`versions/<build-uuid>`) so deploying new Git updates NEVER wipes previously uploaded photos.
+ */
+function resolvePersistentUploadsDir(): string {
+  const explicitDir = process.env.UPLOADS_DIR?.trim();
+  if (explicitDir && canWriteDirectory(explicitDir)) {
+    return explicitDir;
+  }
+
+  if (isProd) {
+    const homeDir = os.homedir();
+    if (homeDir && homeDir !== '/' && homeDir !== process.cwd()) {
+      const persistentHomeUploads = path.join(homeDir, '.holisticspa_uploads');
+      if (canWriteDirectory(persistentHomeUploads)) {
+        return persistentHomeUploads;
+      }
+    }
+  }
+
+  const fallback = path.join(findPublicPath(), 'uploads');
+  try {
+    fs.mkdirSync(fallback, { recursive: true });
   } catch (err) {
     console.warn('Could not pre-create uploads directory:', err);
   }
-  return target;
+  return fallback;
 }
 
-const uploadsDir = resolveUploadsDir();
+const uploadsDir = resolvePersistentUploadsDir();
+const legacyPublicUploadsDir = path.join(findPublicPath(), 'uploads');
+
+// Serve persistent uploads first, with fallback to any bundled public/uploads files
 app.use('/uploads', express.static(uploadsDir, { maxAge: '7d' }));
+if (legacyPublicUploadsDir !== uploadsDir && fs.existsSync(legacyPublicUploadsDir)) {
+  app.use('/uploads', express.static(legacyPublicUploadsDir, { maxAge: '7d' }));
+}
 
 const ALLOWED_MIME_EXTENSIONS: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -116,7 +154,11 @@ app.post('/api/upload', (req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mode: isProd ? 'production' : 'development' });
+  res.json({
+    ok: true,
+    mode: isProd ? 'production' : 'development',
+    persistentUploads: uploadsDir !== legacyPublicUploadsDir,
+  });
 });
 
 function startListening() {
@@ -144,9 +186,20 @@ if (isProd) {
   const distPath = findDistPath();
   const publicPath = findPublicPath();
 
-  app.use(express.static(distPath, { maxAge: '1d' }));
+  // Serve hashed static assets with caching, but NEVER cache index.html across Hostinger deploys
+  app.use(
+    express.static(distPath, {
+      index: false,
+      maxAge: '7d',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
+      },
+    }),
+  );
   if (fs.existsSync(publicPath)) {
-    app.use(express.static(publicPath, { maxAge: '1d' }));
+    app.use(express.static(publicPath, { index: false, maxAge: '1d' }));
   }
 
   app.get('*', (req, res) => {
@@ -156,6 +209,7 @@ if (isProd) {
     }
     const indexFile = path.join(distPath, 'index.html');
     if (fs.existsSync(indexFile)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(indexFile);
     } else {
       res.status(503).send('Build pendiente: ejecuta npm run build.');

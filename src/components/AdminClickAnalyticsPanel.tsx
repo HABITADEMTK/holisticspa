@@ -5,16 +5,22 @@ import {
   Globe,
   Instagram,
   MessageCircle,
+  Phone,
   RefreshCw,
   RotateCcw,
   Send,
   Share2,
   Video,
 } from 'lucide-react';
-import { PAGE_DIRECTORY, getSlugForPageId } from '../data/defaultPages';
+import {
+  buildFolderHomePageId,
+  getSlugForPageId,
+  PAGE_DIRECTORY,
+} from '../data/defaultPages';
 import {
   ClickCounterRecord,
   CustomPageSummary,
+  FolderConfig,
   PageConfig,
   PageId,
   TrackedButtonKey,
@@ -22,6 +28,7 @@ import {
 
 interface AdminClickAnalyticsPanelProps {
   pages: Record<PageId, PageConfig>;
+  folders: FolderConfig[];
   customPages: CustomPageSummary[];
   counters: ClickCounterRecord[];
   loading: boolean;
@@ -60,7 +67,10 @@ function formatDateTime(ms: number | null): string {
   }
 }
 
-function getPlatformIcon(platform: string) {
+function getPlatformIcon(platform: string, buttonKey?: TrackedButtonKey) {
+  if (buttonKey === 'phone_cta' || platform.toLowerCase() === 'phone') {
+    return <Phone className="w-4 h-4 text-emerald-300" />;
+  }
   const key = platform.toLowerCase();
   if (key.includes('insta')) return <Instagram className="w-4 h-4 text-amber-400" />;
   if (key.includes('whats')) return <MessageCircle className="w-4 h-4 text-emerald-400" />;
@@ -73,6 +83,7 @@ function getPlatformIcon(platform: string) {
 
 function getSlotFriendlyName(buttonKey: TrackedButtonKey): string {
   if (buttonKey === 'primary_cta') return 'Botón principal';
+  if (buttonKey === 'phone_cta') return 'Botón de llamada';
   if (buttonKey === 'secondary_link') return 'Enlace secundario';
   const idx = Number(buttonKey.replace('social_', ''));
   return Number.isFinite(idx) ? `Botón enlace #${idx + 1}` : 'Enlace';
@@ -80,6 +91,7 @@ function getSlotFriendlyName(buttonKey: TrackedButtonKey): string {
 
 export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> = ({
   pages,
+  folders,
   customPages,
   counters,
   loading,
@@ -94,12 +106,14 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
 
   const orderedPageIds = useMemo(() => {
     const core = PAGE_DIRECTORY.map((entry) => entry.pageId);
+    const folderHomes = folders.map((f) => buildFolderHomePageId(f.folderSlug));
     const custom = customPages.map((entry) => entry.pageId);
+    const known = new Set<string>([...core, ...folderHomes, ...custom]);
     const extra = counters
       .map((c) => c.pageId)
-      .filter((id) => !core.includes(id) && !custom.includes(id));
-    return Array.from(new Set([...core, ...custom, ...extra]));
-  }, [customPages, counters]);
+      .filter((id) => !known.has(id));
+    return Array.from(new Set([...core, ...folderHomes, ...custom, ...extra]));
+  }, [folders, customPages, counters]);
 
   const counterMap = useMemo(() => {
     const map = new Map<string, ClickCounterRecord>();
@@ -141,7 +155,7 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
       };
 
       if (cfg) {
-        if (cfg.primaryBtnUrl.trim()) {
+        if (cfg.showPrimaryBtn && cfg.primaryBtnUrl.trim()) {
           pushSlot(
             'primary_cta',
             cfg.primaryBtnText || 'Botón principal',
@@ -149,15 +163,25 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
             cfg.primaryBtnUrl,
           );
         }
-        cfg.socialLinks.forEach((link, idx) => {
-          if (!link.url.trim()) return;
+        if (cfg.showPhoneBtn && cfg.phoneNumber.trim()) {
           pushSlot(
-            `social_${idx}` as TrackedButtonKey,
-            link.name || `Enlace ${idx + 1}`,
-            link.platform || link.name.toLowerCase(),
-            link.url,
+            'phone_cta',
+            cfg.phoneBtnText || 'Llamar ahora',
+            'phone',
+            `tel:${cfg.phoneNumber.trim()}`,
           );
-        });
+        }
+        if (cfg.showSocialBar) {
+          cfg.socialLinks.forEach((link, idx) => {
+            if (!link.url.trim()) return;
+            pushSlot(
+              `social_${idx}` as TrackedButtonKey,
+              link.name || `Enlace ${idx + 1}`,
+              link.platform || link.name.toLowerCase(),
+              link.url,
+            );
+          });
+        }
         if (cfg.secondaryLinkText.trim() && cfg.secondaryLinkUrl.trim()) {
           pushSlot(
             'secondary_link',
@@ -168,7 +192,7 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
         }
       }
 
-      // Include any previously tracked counter on this page whose button was later removed
+      // Include any previously tracked counter on this page whose button was later disabled/removed
       counters
         .filter((rec) => rec.pageId === pageId && !seenKeys.has(rec.counterId))
         .forEach((rec) => {
@@ -212,6 +236,9 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
   const primaryClicks = counters
     .filter((c) => c.buttonKey === 'primary_cta')
     .reduce((sum, c) => sum + c.count, 0);
+  const phoneClicks = counters
+    .filter((c) => c.buttonKey === 'phone_cta')
+    .reduce((sum, c) => sum + c.count, 0);
   const socialClicks = counters
     .filter((c) => c.buttonKey.startsWith('social_'))
     .reduce((sum, c) => sum + c.count, 0);
@@ -237,8 +264,8 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
             <span>Métricas Privadas de Administrador</span>
           </div>
           <p className="text-xs text-neutral-400">
-            Contadores en tiempo real de clics en WhatsApp, Instagram, Telegram y botones
-            configurables. Solo visibles y reiniciables por el administrador.
+            Contadores en tiempo real de clics en WhatsApp, llamadas telefónicas, Instagram,
+            Telegram y enlaces configurables. Solo visibles y reiniciables por el administrador.
           </p>
         </div>
 
@@ -291,21 +318,27 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
       </div>
 
       {/* KPI Summary Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="p-4 rounded-xl border border-neutral-800 bg-neutral-900/50 space-y-1">
-          <div className="text-xs text-neutral-400">Total de clics registrados</div>
+          <div className="text-xs text-neutral-400">Total de clics</div>
           <div className="font-display-editorial text-3xl font-bold text-white tabular-nums">
             {totalClicks.toLocaleString('es-MX')}
           </div>
         </div>
         <div className="p-4 rounded-xl border border-neutral-800 bg-neutral-900/50 space-y-1">
-          <div className="text-xs text-neutral-400">Botón principal (WhatsApp / CTA)</div>
+          <div className="text-xs text-neutral-400">Botón principal (CTA)</div>
           <div className="font-display-editorial text-3xl font-bold text-emerald-400 tabular-nums">
             {primaryClicks.toLocaleString('es-MX')}
           </div>
         </div>
         <div className="p-4 rounded-xl border border-neutral-800 bg-neutral-900/50 space-y-1">
-          <div className="text-xs text-neutral-400">Redes y enlaces configurables</div>
+          <div className="text-xs text-neutral-400">Llamadas telefónicas</div>
+          <div className="font-display-editorial text-3xl font-bold text-sky-300 tabular-nums">
+            {phoneClicks.toLocaleString('es-MX')}
+          </div>
+        </div>
+        <div className="p-4 rounded-xl border border-neutral-800 bg-neutral-900/50 space-y-1">
+          <div className="text-xs text-neutral-400">Redes y enlaces</div>
           <div className="font-display-editorial text-3xl font-bold text-amber-300 tabular-nums">
             {socialClicks.toLocaleString('es-MX')}
           </div>
@@ -428,7 +461,7 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
 
                 {group.rows.length === 0 ? (
                   <div className="px-5 py-6 text-xs text-neutral-500">
-                    Esta página aún no tiene botones con enlaces configurados.
+                    Esta página aún no tiene botones de contacto o teléfono habilitados.
                   </div>
                 ) : (
                   <div className="divide-y divide-neutral-800/70">
@@ -442,7 +475,7 @@ export const AdminClickAnalyticsPanel: React.FC<AdminClickAnalyticsPanelProps> =
                         >
                           <div className="flex items-start gap-3 min-w-0">
                             <div className="w-9 h-9 rounded-lg bg-neutral-950 border border-neutral-800 flex items-center justify-center shrink-0 mt-0.5">
-                              {getPlatformIcon(row.platform)}
+                              {getPlatformIcon(row.platform, row.buttonKey)}
                             </div>
                             <div className="min-w-0 space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">

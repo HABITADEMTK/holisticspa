@@ -21,17 +21,25 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidFolderSlug(slug) {
+      return slug is string
+        && slug.size() >= 1
+        && slug.size() <= 24
+        && slug.matches('^[a-z0-9][a-z0-9\\-]{0,23}$')
+        && !(slug in ['api', 'uploads', 'assets', 'src', 'dir', 'home']);
+    }
+
     function isValidPageId(pageId) {
       return isValidId(pageId)
-        && pageId.size() <= 40
-        && pageId.matches('^(home|puebla_[a-z0-9][a-z0-9\\-]{0,31})$');
+        && pageId.size() <= 60
+        && pageId.matches('^(home|dir_[a-z0-9][a-z0-9\\-]{0,23}|[a-z0-9][a-z0-9\\-]{0,23}_[a-z0-9][a-z0-9\\-]{0,31})$');
     }
 
     function isValidCounterId(counterId) {
       return isValidId(counterId)
         && counterId.size() >= 3
-        && counterId.size() <= 96
-        && counterId.matches('^[a-z0-9][a-z0-9_\\-]{2,95}$');
+        && counterId.size() <= 120
+        && counterId.matches('^[a-z0-9][a-z0-9_\\-]{2,119}$');
     }
 
     function incoming() {
@@ -72,21 +80,24 @@ service cloud.firestore {
       return data.keys().hasAll([
           'pageId', 'slug', 'seoTitle', 'navLabel', 'showInNav', 'brandHeader', 'heroImage',
           'issueTag', 'title', 'brandTag', 'loungeTag', 'subtitle',
-          'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
+          'showPrimaryBtn', 'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
+          'showPhoneBtn', 'phoneBtnText', 'phoneNumber',
           'secondaryLinkText', 'secondaryLinkUrl', 'footerNote',
-          'showSocialBar', 'socialLinks', 'showGallery', 'galleryTitle',
-          'galleryImages', 'updatedBy', 'createdAt', 'updatedAt'
+          'showSocialBar', 'socialLinks', 'showGallery', 'galleryTitle', 'galleryImages',
+          'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'pageId', 'slug', 'seoTitle', 'navLabel', 'showInNav', 'brandHeader', 'heroImage',
           'issueTag', 'title', 'brandTag', 'loungeTag', 'subtitle',
-          'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
+          'showPrimaryBtn', 'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
+          'showPhoneBtn', 'phoneBtnText', 'phoneNumber',
           'secondaryLinkText', 'secondaryLinkUrl', 'footerNote',
-          'showSocialBar', 'socialLinks', 'showGallery', 'galleryTitle',
-          'galleryImages', 'updatedBy', 'createdAt', 'updatedAt'
+          'showSocialBar', 'socialLinks', 'showGallery', 'galleryTitle', 'galleryImages',
+          'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.pageId is string && data.pageId == pageId && isValidPageId(data.pageId)
-        && data.slug is string && data.slug.size() <= 40 && data.slug.matches('^(/|/puebla/[a-z0-9][a-z0-9\\-]{0,31})$')
+        && data.slug is string && data.slug.size() <= 64
+        && data.slug.matches('^(/|/[a-z0-9][a-z0-9\\-]{0,23}(/[a-z0-9][a-z0-9\\-]{0,31})?)$')
         && data.seoTitle is string && data.seoTitle.size() <= 120
         && data.navLabel is string && data.navLabel.size() <= 32
         && data.showInNav is bool
@@ -97,11 +108,15 @@ service cloud.firestore {
         && data.brandTag is string && data.brandTag.size() <= 60
         && data.loungeTag is string && data.loungeTag.size() <= 80
         && data.subtitle is string && data.subtitle.size() <= 600
+        && data.showPrimaryBtn is bool
         && data.primaryBtnText is string && data.primaryBtnText.size() <= 60
         && data.primaryBtnSub is string && data.primaryBtnSub.size() <= 100
         && data.primaryBtnUrl is string && data.primaryBtnUrl.size() <= 300
         && data.ctaStyle is string && data.ctaStyle.size() <= 20
         && data.ctaStyle in ['whatsapp', 'amber', 'obsidian', 'telegram']
+        && data.showPhoneBtn is bool
+        && data.phoneBtnText is string && data.phoneBtnText.size() <= 60
+        && data.phoneNumber is string && data.phoneNumber.size() <= 32
         && data.secondaryLinkText is string && data.secondaryLinkText.size() <= 60
         && data.secondaryLinkUrl is string && data.secondaryLinkUrl.size() <= 300
         && data.footerNote is string && data.footerNote.size() <= 160
@@ -117,20 +132,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFolderEntry(item) {
+      return item is map
+        && item.keys().hasAll(['folderSlug', 'name', 'showInNav'])
+        && item.keys().hasOnly(['folderSlug', 'name', 'showInNav'])
+        && isValidFolderSlug(item.folderSlug)
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 32
+        && item.showInNav is bool;
+    }
+
     function isValidCustomPageSummary(item) {
       return item is map
-        && item.keys().hasAll(['pageId', 'slug', 'navLabel', 'showInNav'])
-        && item.keys().hasOnly(['pageId', 'slug', 'navLabel', 'showInNav'])
+        && item.keys().hasAll(['pageId', 'folderSlug', 'slug', 'navLabel', 'showInNav'])
+        && item.keys().hasOnly(['pageId', 'folderSlug', 'slug', 'navLabel', 'showInNav'])
         && item.pageId is string && isValidPageId(item.pageId) && item.pageId != 'home'
-        && item.slug is string && item.slug.size() <= 40 && item.slug.matches('^/puebla/[a-z0-9][a-z0-9\\-]{0,31}$')
+        && isValidFolderSlug(item.folderSlug)
+        && item.slug is string && item.slug.size() <= 64
+        && item.slug.matches('^/[a-z0-9][a-z0-9\\-]{0,23}/[a-z0-9][a-z0-9\\-]{0,31}$')
         && item.navLabel is string && item.navLabel.size() <= 32
         && item.showInNav is bool;
     }
 
     function isValidSiteDirectory(data) {
-      return data.keys().hasAll(['customPages', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['customPages', 'updatedBy', 'updatedAt'])
-        && data.customPages is list && data.customPages.size() <= 40
+      return data.keys().hasAll(['folders', 'customPages', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['folders', 'customPages', 'updatedBy', 'updatedAt'])
+        && data.folders is list && data.folders.size() <= 20
+        && (data.folders.size() == 0 || isValidFolderEntry(data.folders[0]))
+        && data.customPages is list && data.customPages.size() <= 80
         && (data.customPages.size() == 0 || isValidCustomPageSummary(data.customPages[0]))
         && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
@@ -148,7 +176,7 @@ service cloud.firestore {
         && data.counterId is string && data.counterId == counterId && isValidCounterId(data.counterId)
         && data.pageId is string && isValidPageId(data.pageId)
         && data.buttonKey is string && data.buttonKey.size() <= 32
-        && data.buttonKey.matches('^(primary_cta|secondary_link|social_[0-7])$')
+        && data.buttonKey.matches('^(primary_cta|phone_cta|secondary_link|social_[0-7])$')
         && data.counterId == data.pageId + '__' + data.buttonKey
         && data.label is string && data.label.size() <= 80
         && data.platform is string && data.platform.size() <= 30
@@ -185,16 +213,22 @@ service cloud.firestore {
         && isValidPageConfig(incoming(), pageId)
         && incoming().pageId == existing().pageId
         && incoming().slug == existing().slug
-        && incoming().createdAt == existing().createdAt
+        && (
+          ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+          || (!('createdAt' in existing()) && incoming().createdAt == request.time)
+        )
         && incoming().updatedAt == request.time
         && (
           isAdmin()
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'seoTitle', 'navLabel', 'showInNav', 'brandHeader', 'heroImage', 'issueTag', 'title',
-            'brandTag', 'loungeTag', 'subtitle', 'primaryBtnText',
-            'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle', 'secondaryLinkText',
-            'secondaryLinkUrl', 'footerNote', 'showSocialBar', 'socialLinks',
-            'showGallery', 'galleryTitle', 'galleryImages', 'updatedBy', 'updatedAt'
+            'brandTag', 'loungeTag', 'subtitle',
+            'showPrimaryBtn', 'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
+            'showPhoneBtn', 'phoneBtnText', 'phoneNumber',
+            'secondaryLinkText', 'secondaryLinkUrl', 'footerNote',
+            'showSocialBar', 'socialLinks', 'showGallery', 'galleryTitle', 'galleryImages',
+            'showMap', 'mapTitle', 'mapAddress', 'mapUrl',
+            'createdAt', 'updatedBy', 'updatedAt'
           ])
         );
 
@@ -221,7 +255,7 @@ service cloud.firestore {
         && (
           isAdmin()
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'customPages', 'updatedBy', 'updatedAt'
+            'folders', 'customPages', 'updatedBy', 'updatedAt'
           ])
         );
 
@@ -231,8 +265,6 @@ service cloud.firestore {
     }
 
     // --- Collection: /clickCounters/{counterId} ---
-    // Read, list, manual reset to 0, and delete are strictly admin-only.
-    // Public visitors may only initialize count to 1 or atomically increment by +1.
     match /clickCounters/{counterId} {
       allow get: if isAdmin() && isValidCounterId(counterId);
       allow list: if isAdmin() && resource.data.pageId is string;

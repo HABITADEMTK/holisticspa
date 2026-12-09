@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, MessageCircle, Send } from 'lucide-react';
+import { ArrowUpRight, MessageCircle, Phone, Send } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   ClickTrackEvent,
   CtaStyle,
   CustomPageSummary,
+  FolderConfig,
   PageConfig,
   PageId,
   PageSlug,
 } from '../types/pages';
+import { formatPhoneHref } from '../data/defaultPages';
 import { EditorialNavbar } from './EditorialNavbar';
 import { EditorialGallery } from './EditorialGallery';
 import { SocialStrip } from './SocialStrip';
@@ -16,6 +18,7 @@ import { SocialStrip } from './SocialStrip';
 interface EditorialHeroPageProps {
   config: PageConfig;
   pages: Record<PageId, PageConfig>;
+  folders: FolderConfig[];
   customPages: CustomPageSummary[];
   currentSlug: PageSlug;
   loading?: boolean;
@@ -71,6 +74,7 @@ function renderHeroIcon(style: CtaStyle) {
 export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
   config,
   pages,
+  folders,
   customPages,
   currentSlug,
   loading = false,
@@ -85,7 +89,10 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
   }, [config.heroImage]);
 
   const ctaPalette = getHeroCtaStyles(config.ctaStyle);
-  const hasPrimaryUrl = Boolean(config.primaryBtnUrl.trim());
+  const showPrimaryCta =
+    config.showPrimaryBtn && Boolean(config.primaryBtnText.trim() && config.primaryBtnUrl.trim());
+  const phoneHref = formatPhoneHref(config.phoneNumber);
+  const showPhoneCta = config.showPhoneBtn && Boolean(phoneHref);
   const secondaryIsInternal = config.secondaryLinkUrl.startsWith('/');
 
   const handleSecondaryClick = (e: React.MouseEvent) => {
@@ -106,6 +113,7 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
       <EditorialNavbar
         config={config}
         pages={pages}
+        folders={folders}
         customPages={customPages}
         currentSlug={currentSlug}
         onNavigate={onNavigate}
@@ -163,7 +171,7 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
               {/* Display Title + Optional Script Accent & Descriptor */}
               <div className="space-y-2">
                 <h1 className="font-display-editorial text-5xl sm:text-7xl lg:text-[5.25rem] font-bold tracking-tight text-white leading-[0.96]">
-                  {config.title || 'Presentación'}
+                  {config.title || 'Holistic Spa'}
                 </h1>
 
                 {(config.brandTag || config.loungeTag) ? (
@@ -189,44 +197,88 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
                 </p>
               ) : null}
 
-              {/* Single Dominant Primary CTA */}
-              {config.primaryBtnText && hasPrimaryUrl ? (
+              {/* Action Buttons (Primary Contact CTA + Optional Phone Call CTA) */}
+              {(showPrimaryCta || showPhoneCta) ? (
                 <div className="pt-4 flex flex-wrap items-center gap-4">
-                  <a
-                    href={config.primaryBtnUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      onTrackClick?.({
-                        pageId: config.pageId,
-                        buttonKey: 'primary_cta',
-                        label: config.primaryBtnText,
-                        platform: config.ctaStyle,
-                        url: config.primaryBtnUrl,
-                      });
-                    }}
-                    className={`group w-full sm:w-auto px-7 py-4 rounded-xl transition-transform duration-200 hover:scale-[1.015] active:scale-[0.99] inline-flex items-center justify-center sm:justify-start gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${ctaPalette.button}`}
-                  >
-                    <span
-                      className={`w-11 h-11 rounded-lg flex items-center justify-center shrink-0 ${ctaPalette.iconBox}`}
+                  {showPrimaryCta ? (
+                    <a
+                      href={config.primaryBtnUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        onTrackClick?.({
+                          pageId: config.pageId,
+                          buttonKey: 'primary_cta',
+                          label: config.primaryBtnText,
+                          platform: config.ctaStyle,
+                          url: config.primaryBtnUrl,
+                        });
+                      }}
+                      className={`group w-full sm:w-auto px-7 py-4 rounded-xl transition-transform duration-200 hover:scale-[1.015] active:scale-[0.99] inline-flex items-center justify-center sm:justify-start gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${ctaPalette.button}`}
                     >
-                      {renderHeroIcon(config.ctaStyle)}
-                    </span>
-                    <span className="flex flex-col text-left">
-                      <span className="flex items-center gap-2 text-base font-bold leading-tight whitespace-nowrap">
-                        <span>{config.primaryBtnText}</span>
-                        <ArrowUpRight
-                          className="w-4 h-4 opacity-90 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
-                          aria-hidden="true"
-                        />
+                      <span
+                        className={`w-11 h-11 rounded-lg flex items-center justify-center shrink-0 ${ctaPalette.iconBox}`}
+                      >
+                        {renderHeroIcon(config.ctaStyle)}
                       </span>
-                      {config.primaryBtnSub ? (
-                        <span className={`text-xs font-medium mt-0.5 ${ctaPalette.subtext}`}>
-                          {config.primaryBtnSub}
+                      <span className="flex flex-col text-left">
+                        <span className="flex items-center gap-2 text-base font-bold leading-tight whitespace-nowrap">
+                          <span>{config.primaryBtnText}</span>
+                          <ArrowUpRight
+                            className="w-4 h-4 opacity-90 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+                            aria-hidden="true"
+                          />
                         </span>
-                      ) : null}
-                    </span>
-                  </a>
+                        {config.primaryBtnSub ? (
+                          <span className={`text-xs font-medium mt-0.5 ${ctaPalette.subtext}`}>
+                            {config.primaryBtnSub}
+                          </span>
+                        ) : null}
+                      </span>
+                    </a>
+                  ) : null}
+
+                  {showPhoneCta ? (
+                    <a
+                      href={phoneHref}
+                      onClick={() => {
+                        onTrackClick?.({
+                          pageId: config.pageId,
+                          buttonKey: 'phone_cta',
+                          label: config.phoneBtnText || 'Llamar ahora',
+                          platform: 'phone',
+                          url: phoneHref,
+                        });
+                      }}
+                      className={`group w-full sm:w-auto px-6 py-4 rounded-xl transition-transform duration-200 hover:scale-[1.015] active:scale-[0.99] inline-flex items-center justify-center sm:justify-start gap-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                        showPrimaryCta
+                          ? 'bg-neutral-900/90 hover:bg-neutral-900 text-white border border-neutral-700 hover:border-amber-400/70 shadow-[0_14px_34px_rgba(0,0,0,0.45)]'
+                          : 'bg-gradient-to-r from-amber-600 via-amber-500 to-amber-400 hover:from-amber-500 hover:via-amber-400 hover:to-amber-300 text-neutral-950 border border-amber-300/50 shadow-[0_14px_40px_rgba(245,158,11,0.28)]'
+                      }`}
+                    >
+                      <span
+                        className={`w-11 h-11 rounded-lg flex items-center justify-center shrink-0 ${
+                          showPrimaryCta
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-neutral-950/12 text-neutral-950'
+                        }`}
+                      >
+                        <Phone className="w-5 h-5" aria-hidden="true" />
+                      </span>
+                      <span className="flex flex-col text-left">
+                        <span className="text-base font-bold leading-tight whitespace-nowrap">
+                          {config.phoneBtnText || 'Llamar ahora'}
+                        </span>
+                        <span
+                          className={`text-xs font-medium mt-0.5 tabular-nums ${
+                            showPrimaryCta ? 'text-neutral-300' : 'text-neutral-900/85'
+                          }`}
+                        >
+                          {config.phoneNumber}
+                        </span>
+                      </span>
+                    </a>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -261,7 +313,7 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
       {/* Quiet Editorial Footer */}
       <footer className="border-t border-neutral-800/80 bg-neutral-950">
         <div className="max-w-7xl mx-auto px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-400">
-          <span>{config.footerNote || 'Puebla Editorial'}</span>
+          <span>{config.footerNote || 'Holistic Spa'}</span>
 
           {config.secondaryLinkText && config.secondaryLinkUrl ? (
             <a

@@ -1,5 +1,6 @@
 export type CorePageId =
   | 'home'
+  | 'dir_puebla'
   | 'puebla_landing1'
   | 'puebla_landing2'
   | 'puebla_landing3'
@@ -25,8 +26,15 @@ export interface GalleryPhotoItem {
   linkUrl: string;
 }
 
+export interface FolderConfig {
+  folderSlug: string;
+  name: string;
+  showInNav: boolean;
+}
+
 export interface CustomPageSummary {
   pageId: PageId;
+  folderSlug: string;
   slug: PageSlug;
   navLabel: string;
   showInNav: boolean;
@@ -45,10 +53,14 @@ export interface PageConfig {
   brandTag: string;
   loungeTag: string;
   subtitle: string;
+  showPrimaryBtn: boolean;
   primaryBtnText: string;
   primaryBtnSub: string;
   primaryBtnUrl: string;
   ctaStyle: CtaStyle;
+  showPhoneBtn: boolean;
+  phoneBtnText: string;
+  phoneNumber: string;
   secondaryLinkText: string;
   secondaryLinkUrl: string;
   footerNote: string;
@@ -61,15 +73,18 @@ export interface PageConfig {
 
 export interface PageMetaDescriptor {
   pageId: PageId;
+  folderSlug: string | null;
   slug: PageSlug;
   shortLabel: string;
   adminTitle: string;
   isPresentation: boolean;
+  isFolderHome: boolean;
   isCore: boolean;
 }
 
 export type TrackedButtonKey =
   | 'primary_cta'
+  | 'phone_cta'
   | 'secondary_link'
   | 'social_0'
   | 'social_1'
@@ -116,6 +131,8 @@ export const PAGE_FIELD_LIMITS = {
   primaryBtnText: 60,
   primaryBtnSub: 100,
   primaryBtnUrl: 300,
+  phoneBtnText: 60,
+  phoneNumber: 32,
   secondaryLinkText: 60,
   secondaryLinkUrl: 300,
   footerNote: 160,
@@ -129,7 +146,10 @@ export const PAGE_FIELD_LIMITS = {
   galleryUrl: 500,
   galleryCaption: 120,
   galleryLinkUrl: 300,
-  customPageMaxItems: 40,
+  foldersMaxItems: 20,
+  folderNameMaxLength: 32,
+  folderSlugMaxLength: 24,
+  customPageMaxItems: 80,
   slugSegmentMaxLength: 32,
   counterLabel: 80,
   counterPlatform: 30,
