@@ -1,44 +1,117 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Expand, ImageOff, X } from 'lucide-react';
-import { GalleryPhotoItem } from '../types/pages';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Expand, ImageOff, X } from 'lucide-react';
+import { GalleryPhotoItem, PageSlug } from '../types/pages';
 
 interface EditorialGalleryProps {
   title: string;
   images: GalleryPhotoItem[];
+  onNavigate?: (slug: PageSlug) => void;
 }
 
-export const EditorialGallery: React.FC<EditorialGalleryProps> = ({ title, images }) => {
+function isInternalRoute(url: string): boolean {
+  return url.startsWith('/');
+}
+
+export const EditorialGallery: React.FC<EditorialGalleryProps> = ({
+  title,
+  images,
+  onNavigate,
+}) => {
   const validImages = images.filter((img) => img.url.trim().length > 0);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  // Lightbox cycles only through images without a destination link
+  const lightboxImages = validImages.filter((img) => !img.linkUrl?.trim());
+  const [activeLightboxUrl, setActiveLightboxUrl] = useState<string | null>(null);
   const [brokenIndices, setBrokenIndices] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     setBrokenIndices({});
-    setActiveIndex(null);
+    setActiveLightboxUrl(null);
   }, [images]);
 
+  const activeLightboxIndex =
+    activeLightboxUrl !== null
+      ? lightboxImages.findIndex((img) => img.url === activeLightboxUrl)
+      : -1;
+
   useEffect(() => {
-    if (activeIndex === null) return;
+    if (activeLightboxIndex < 0) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setActiveIndex(null);
+        setActiveLightboxUrl(null);
       } else if (e.key === 'ArrowRight') {
-        setActiveIndex((prev) =>
-          prev === null ? null : (prev + 1) % validImages.length,
-        );
+        const nextIdx = (activeLightboxIndex + 1) % lightboxImages.length;
+        setActiveLightboxUrl(lightboxImages[nextIdx]?.url ?? null);
       } else if (e.key === 'ArrowLeft') {
-        setActiveIndex((prev) =>
-          prev === null ? null : (prev - 1 + validImages.length) % validImages.length,
-        );
+        const prevIdx =
+          (activeLightboxIndex - 1 + lightboxImages.length) % lightboxImages.length;
+        setActiveLightboxUrl(lightboxImages[prevIdx]?.url ?? null);
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [activeIndex, validImages.length]);
+  }, [activeLightboxIndex, lightboxImages]);
 
   if (validImages.length === 0) return null;
 
-  const activePhoto = activeIndex !== null ? validImages[activeIndex] : null;
+  const activePhoto = activeLightboxIndex >= 0 ? lightboxImages[activeLightboxIndex] : null;
+
+  const renderCardVisual = (photo: GalleryPhotoItem, index: number, hasLink: boolean) => {
+    const isBroken = Boolean(brokenIndices[index]);
+    return (
+      <div className="relative aspect-[4/5] w-full overflow-hidden bg-neutral-900">
+        {!isBroken ? (
+          <img
+            src={photo.url}
+            alt={photo.caption || `Fotografía ${index + 1}`}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() =>
+              setBrokenIndices((prev) => ({ ...prev, [index]: true }))
+            }
+            className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-neutral-500 bg-neutral-900 px-4 text-center">
+            <ImageOff className="w-6 h-6" aria-hidden="true" />
+            <span className="text-xs">Imagen no disponible</span>
+          </div>
+        )}
+
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent opacity-80 group-hover:opacity-95 transition-opacity"
+        />
+
+        <span
+          aria-hidden="true"
+          className={`absolute top-3.5 right-3.5 w-9 h-9 rounded-lg border flex items-center justify-center transition-all ${
+            hasLink
+              ? 'bg-amber-500/90 border-amber-300/60 text-neutral-950 opacity-90 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5'
+              : 'bg-neutral-950/75 border-white/15 text-white opacity-0 group-hover:opacity-100'
+          }`}
+        >
+          {hasLink ? (
+            <ArrowUpRight className="w-4 h-4" />
+          ) : (
+            <Expand className="w-4 h-4" />
+          )}
+        </span>
+
+        {(photo.caption || hasLink) ? (
+          <figcaption className="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-3">
+            <span className="text-sm font-medium text-neutral-100 leading-snug">
+              {photo.caption || (hasLink ? 'Ver página' : '')}
+            </span>
+            {hasLink && photo.caption ? (
+              <span className="text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0 opacity-90 group-hover:opacity-100">
+                Abrir
+              </span>
+            ) : null}
+          </figcaption>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <section
@@ -66,73 +139,62 @@ export const EditorialGallery: React.FC<EditorialGalleryProps> = ({ title, image
         {/* Editorial Photo Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {validImages.map((photo, index) => {
-            const isBroken = Boolean(brokenIndices[index]);
+            const targetUrl = photo.linkUrl?.trim() || '';
+            const hasLink = targetUrl.length > 0;
+            const internal = hasLink && isInternalRoute(targetUrl);
+
             return (
               <figure
                 key={`${photo.url}-${index}`}
-                className="group relative rounded-xl overflow-hidden border border-neutral-800/90 bg-neutral-900/50"
+                className="group relative rounded-xl overflow-hidden border border-neutral-800/90 hover:border-amber-400/50 bg-neutral-900/50 transition-colors"
               >
-                <button
-                  type="button"
-                  onClick={() => setActiveIndex(index)}
-                  aria-label={
-                    photo.caption
-                      ? `Ampliar fotografía: ${photo.caption}`
-                      : `Ampliar fotografía ${index + 1}`
-                  }
-                  className="block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-                >
-                  <div className="relative aspect-[4/5] w-full overflow-hidden bg-neutral-900">
-                    {!isBroken ? (
-                      <img
-                        src={photo.url}
-                        alt={photo.caption || `Fotografía ${index + 1}`}
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        onError={() =>
-                          setBrokenIndices((prev) => ({ ...prev, [index]: true }))
-                        }
-                        className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-neutral-500 bg-neutral-900 px-4 text-center">
-                        <ImageOff className="w-6 h-6" aria-hidden="true" />
-                        <span className="text-xs">Imagen no disponible</span>
-                      </div>
-                    )}
-
-                    <div
-                      aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-80 group-hover:opacity-95 transition-opacity"
-                    />
-
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-3.5 right-3.5 w-9 h-9 rounded-lg bg-neutral-950/75 border border-white/15 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                      <Expand className="w-4 h-4" />
-                    </span>
-
-                    {photo.caption ? (
-                      <figcaption className="absolute inset-x-0 bottom-0 p-4 text-sm text-neutral-100 leading-snug">
-                        {photo.caption}
-                      </figcaption>
-                    ) : null}
-                  </div>
-                </button>
+                {hasLink ? (
+                  <a
+                    href={targetUrl}
+                    target={internal ? undefined : '_blank'}
+                    rel={internal ? undefined : 'noopener noreferrer'}
+                    onClick={(e) => {
+                      if (internal && onNavigate) {
+                        e.preventDefault();
+                        onNavigate(targetUrl);
+                      }
+                    }}
+                    aria-label={
+                      photo.caption
+                        ? `Ir a ${photo.caption}`
+                        : `Abrir página vinculada (${index + 1})`
+                    }
+                    className="block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  >
+                    {renderCardVisual(photo, index, true)}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveLightboxUrl(photo.url)}
+                    aria-label={
+                      photo.caption
+                        ? `Ampliar fotografía: ${photo.caption}`
+                        : `Ampliar fotografía ${index + 1}`
+                    }
+                    className="block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  >
+                    {renderCardVisual(photo, index, false)}
+                  </button>
+                )}
               </figure>
             );
           })}
         </div>
       </div>
 
-      {/* Fullscreen Lightbox Viewer */}
-      {activeIndex !== null && activePhoto ? (
+      {/* Fullscreen Lightbox Viewer (for unlinked gallery photos) */}
+      {activeLightboxIndex >= 0 && activePhoto ? (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Visor de fotografía"
-          onClick={() => setActiveIndex(null)}
+          onClick={() => setActiveLightboxUrl(null)}
           className="fixed inset-0 z-50 bg-black/92 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-8"
         >
           <div
@@ -142,11 +204,11 @@ export const EditorialGallery: React.FC<EditorialGalleryProps> = ({ title, image
             {/* Top controls */}
             <div className="w-full flex items-center justify-between text-xs text-neutral-300">
               <span className="tabular-nums">
-                {activeIndex + 1} / {validImages.length}
+                {activeLightboxIndex + 1} / {lightboxImages.length}
               </span>
               <button
                 type="button"
-                onClick={() => setActiveIndex(null)}
+                onClick={() => setActiveLightboxUrl(null)}
                 aria-label="Cerrar visor"
                 className="w-10 h-10 rounded-lg border border-neutral-800 bg-neutral-900/90 text-white hover:border-neutral-600 flex items-center justify-center transition-colors cursor-pointer"
               >
@@ -156,14 +218,15 @@ export const EditorialGallery: React.FC<EditorialGalleryProps> = ({ title, image
 
             {/* Image stage */}
             <div className="relative w-full flex items-center justify-center">
-              {validImages.length > 1 ? (
+              {lightboxImages.length > 1 ? (
                 <button
                   type="button"
-                  onClick={() =>
-                    setActiveIndex(
-                      (activeIndex - 1 + validImages.length) % validImages.length,
-                    )
-                  }
+                  onClick={() => {
+                    const prevIdx =
+                      (activeLightboxIndex - 1 + lightboxImages.length) %
+                      lightboxImages.length;
+                    setActiveLightboxUrl(lightboxImages[prevIdx]?.url ?? null);
+                  }}
                   aria-label="Fotografía anterior"
                   className="absolute left-0 sm:left-2 z-10 w-11 h-11 rounded-lg bg-neutral-950/85 border border-neutral-800 text-white hover:border-amber-400 flex items-center justify-center transition-colors cursor-pointer"
                 >
@@ -173,15 +236,18 @@ export const EditorialGallery: React.FC<EditorialGalleryProps> = ({ title, image
 
               <img
                 src={activePhoto.url}
-                alt={activePhoto.caption || `Fotografía ${activeIndex + 1}`}
+                alt={activePhoto.caption || `Fotografía ${activeLightboxIndex + 1}`}
                 referrerPolicy="no-referrer"
                 className="max-h-[76vh] max-w-full rounded-xl object-contain border border-neutral-800 bg-neutral-950"
               />
 
-              {validImages.length > 1 ? (
+              {lightboxImages.length > 1 ? (
                 <button
                   type="button"
-                  onClick={() => setActiveIndex((activeIndex + 1) % validImages.length)}
+                  onClick={() => {
+                    const nextIdx = (activeLightboxIndex + 1) % lightboxImages.length;
+                    setActiveLightboxUrl(lightboxImages[nextIdx]?.url ?? null);
+                  }}
                   aria-label="Fotografía siguiente"
                   className="absolute right-0 sm:right-2 z-10 w-11 h-11 rounded-lg bg-neutral-950/85 border border-neutral-800 text-white hover:border-amber-400 flex items-center justify-center transition-colors cursor-pointer"
                 >

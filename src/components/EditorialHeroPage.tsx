@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, MessageCircle, Send } from 'lucide-react';
 import { motion } from 'motion/react';
-import { CtaStyle, PageConfig, PageId, PageSlug } from '../types/pages';
+import {
+  ClickTrackEvent,
+  CtaStyle,
+  CustomPageSummary,
+  PageConfig,
+  PageId,
+  PageSlug,
+} from '../types/pages';
 import { EditorialNavbar } from './EditorialNavbar';
 import { EditorialGallery } from './EditorialGallery';
 import { SocialStrip } from './SocialStrip';
@@ -9,10 +16,12 @@ import { SocialStrip } from './SocialStrip';
 interface EditorialHeroPageProps {
   config: PageConfig;
   pages: Record<PageId, PageConfig>;
+  customPages: CustomPageSummary[];
   currentSlug: PageSlug;
   loading?: boolean;
   onNavigate: (slug: PageSlug) => void;
   onOpenAdmin: () => void;
+  onTrackClick?: (event: ClickTrackEvent) => void;
 }
 
 function getHeroCtaStyles(style: CtaStyle) {
@@ -62,10 +71,12 @@ function renderHeroIcon(style: CtaStyle) {
 export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
   config,
   pages,
+  customPages,
   currentSlug,
   loading = false,
   onNavigate,
   onOpenAdmin,
+  onTrackClick,
 }) => {
   const [imageError, setImageError] = useState(false);
 
@@ -77,11 +88,17 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
   const hasPrimaryUrl = Boolean(config.primaryBtnUrl.trim());
   const secondaryIsInternal = config.secondaryLinkUrl.startsWith('/');
 
-  const handleSecondaryInternal = (e: React.MouseEvent) => {
+  const handleSecondaryClick = (e: React.MouseEvent) => {
+    onTrackClick?.({
+      pageId: config.pageId,
+      buttonKey: 'secondary_link',
+      label: config.secondaryLinkText || 'Enlace secundario',
+      platform: 'secondary',
+      url: config.secondaryLinkUrl,
+    });
     if (!secondaryIsInternal) return;
     e.preventDefault();
-    const target = config.secondaryLinkUrl as PageSlug;
-    onNavigate(target);
+    onNavigate(config.secondaryLinkUrl);
   };
 
   return (
@@ -89,13 +106,15 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
       <EditorialNavbar
         config={config}
         pages={pages}
+        customPages={customPages}
         currentSlug={currentSlug}
         onNavigate={onNavigate}
         onOpenAdmin={onOpenAdmin}
+        onTrackClick={onTrackClick}
       />
 
       <main className="flex-1 flex flex-col">
-        {/* Fullscreen Editorial Cover Hero (Zero Galleries) */}
+        {/* Fullscreen Editorial Cover Hero */}
         <section className="relative w-full min-h-[86vh] sm:min-h-[90vh] flex items-center justify-start overflow-hidden bg-neutral-950">
           {/* Background Cover Photography with Resilient Fallback */}
           {!imageError && config.heroImage ? (
@@ -177,6 +196,15 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
                     href={config.primaryBtnUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      onTrackClick?.({
+                        pageId: config.pageId,
+                        buttonKey: 'primary_cta',
+                        label: config.primaryBtnText,
+                        platform: config.ctaStyle,
+                        url: config.primaryBtnUrl,
+                      });
+                    }}
                     className={`group w-full sm:w-auto px-7 py-4 rounded-xl transition-transform duration-200 hover:scale-[1.015] active:scale-[0.99] inline-flex items-center justify-center sm:justify-start gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${ctaPalette.button}`}
                   >
                     <span
@@ -211,16 +239,23 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
           </div>
         </section>
 
-        {/* Optional Editable Photo Gallery */}
+        {/* Optional Editable Photo Gallery (with clickable page links) */}
         {config.showGallery ? (
           <EditorialGallery
             title={config.galleryTitle}
             images={config.galleryImages}
+            onNavigate={onNavigate}
           />
         ) : null}
 
         {/* Optional Editable Social Links Strip */}
-        {config.showSocialBar ? <SocialStrip links={config.socialLinks} /> : null}
+        {config.showSocialBar ? (
+          <SocialStrip
+            pageId={config.pageId}
+            links={config.socialLinks}
+            onTrackClick={onTrackClick}
+          />
+        ) : null}
       </main>
 
       {/* Quiet Editorial Footer */}
@@ -233,7 +268,7 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
               href={config.secondaryLinkUrl}
               target={secondaryIsInternal ? undefined : '_blank'}
               rel={secondaryIsInternal ? undefined : 'noopener noreferrer'}
-              onClick={handleSecondaryInternal}
+              onClick={handleSecondaryClick}
               className="text-neutral-300 hover:text-amber-300 underline underline-offset-4 transition-colors whitespace-nowrap"
             >
               {config.secondaryLinkText}

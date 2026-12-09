@@ -1,4 +1,4 @@
-export type PageId =
+export type CorePageId =
   | 'home'
   | 'puebla_landing1'
   | 'puebla_landing2'
@@ -6,13 +6,9 @@ export type PageId =
   | 'puebla_landing4'
   | 'puebla_landing5';
 
-export type PageSlug =
-  | '/'
-  | '/puebla/landing1'
-  | '/puebla/landing2'
-  | '/puebla/landing3'
-  | '/puebla/landing4'
-  | '/puebla/landing5';
+export type PageId = CorePageId | string;
+
+export type PageSlug = string;
 
 export type CtaStyle = 'whatsapp' | 'amber' | 'obsidian' | 'telegram';
 
@@ -26,6 +22,14 @@ export interface SocialLinkItem {
 export interface GalleryPhotoItem {
   url: string;
   caption: string;
+  linkUrl: string;
+}
+
+export interface CustomPageSummary {
+  pageId: PageId;
+  slug: PageSlug;
+  navLabel: string;
+  showInNav: boolean;
 }
 
 export interface PageConfig {
@@ -33,6 +37,7 @@ export interface PageConfig {
   slug: PageSlug;
   seoTitle: string;
   navLabel: string;
+  showInNav: boolean;
   brandHeader: string;
   heroImage: string;
   issueTag: string;
@@ -60,6 +65,39 @@ export interface PageMetaDescriptor {
   shortLabel: string;
   adminTitle: string;
   isPresentation: boolean;
+  isCore: boolean;
+}
+
+export type TrackedButtonKey =
+  | 'primary_cta'
+  | 'secondary_link'
+  | 'social_0'
+  | 'social_1'
+  | 'social_2'
+  | 'social_3'
+  | 'social_4'
+  | 'social_5'
+  | 'social_6'
+  | 'social_7';
+
+export interface ClickTrackEvent {
+  pageId: PageId;
+  buttonKey: TrackedButtonKey;
+  label: string;
+  platform: string;
+  url: string;
+}
+
+export interface ClickCounterRecord {
+  counterId: string;
+  pageId: PageId;
+  buttonKey: TrackedButtonKey;
+  label: string;
+  platform: string;
+  url: string;
+  count: number;
+  updatedAtMs: number | null;
+  lastResetAtMs: number | null;
 }
 
 /**
@@ -90,4 +128,10 @@ export const PAGE_FIELD_LIMITS = {
   galleryMaxItems: 12,
   galleryUrl: 500,
   galleryCaption: 120,
+  galleryLinkUrl: 300,
+  customPageMaxItems: 40,
+  slugSegmentMaxLength: 32,
+  counterLabel: 80,
+  counterPlatform: 30,
+  counterUrl: 300,
 } as const;

@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
 import { ArrowUpRight, Menu, MessageCircle, Send, X } from 'lucide-react';
 import { PAGE_DIRECTORY } from '../data/defaultPages';
-import { CtaStyle, PageConfig, PageId, PageSlug } from '../types/pages';
+import {
+  ClickTrackEvent,
+  CtaStyle,
+  CustomPageSummary,
+  PageConfig,
+  PageId,
+  PageSlug,
+} from '../types/pages';
 
 interface EditorialNavbarProps {
   config: PageConfig;
   pages: Record<PageId, PageConfig>;
+  customPages: CustomPageSummary[];
   currentSlug: PageSlug;
   onNavigate: (slug: PageSlug) => void;
   onOpenAdmin: () => void;
+  onTrackClick?: (event: ClickTrackEvent) => void;
 }
 
 function getHeaderCtaClasses(style: CtaStyle): string {
@@ -38,12 +47,43 @@ function renderCtaIcon(style: CtaStyle) {
 export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
   config,
   pages,
+  customPages,
   currentSlug,
   onNavigate,
   onOpenAdmin,
+  onTrackClick,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const landingEntries = PAGE_DIRECTORY.filter((item) => !item.isPresentation);
+
+  const coreLandingEntries = PAGE_DIRECTORY.filter((item) => !item.isPresentation).map(
+    (entry) => ({
+      pageId: entry.pageId,
+      slug: entry.slug,
+      label: pages[entry.pageId]?.navLabel?.trim() || entry.shortLabel,
+    }),
+  );
+
+  const navCustomEntries = customPages
+    .filter((entry) => {
+      const livePage = pages[entry.pageId];
+      return livePage ? livePage.showInNav : entry.showInNav;
+    })
+    .map((entry) => ({
+      pageId: entry.pageId,
+      slug: entry.slug,
+      label: pages[entry.pageId]?.navLabel?.trim() || entry.navLabel || entry.slug,
+    }));
+
+  const desktopNavEntries = [...coreLandingEntries, ...navCustomEntries];
+  const mobileNavEntries = [
+    {
+      pageId: 'home',
+      slug: '/',
+      label: pages.home?.navLabel?.trim() || 'Holistic Spa',
+    },
+    ...desktopNavEntries,
+  ];
+
   const hasExternalCta = Boolean(config.primaryBtnUrl.trim());
 
   const handleLinkClick = (e: React.MouseEvent, slug: PageSlug) => {
@@ -65,14 +105,13 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
             {config.brandHeader || 'PUEBLA'}
           </button>
 
-          {/* Zone 2: 5 clean single-line navigation links with customizable labels */}
+          {/* Zone 2: Clean single-line navigation links with customizable labels */}
           <nav
             aria-label="Navegación principal"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-neutral-300"
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-300 overflow-x-auto"
           >
-            {landingEntries.map((entry) => {
+            {desktopNavEntries.map((entry) => {
               const active = entry.slug === currentSlug;
-              const label = pages[entry.pageId]?.navLabel?.trim() || entry.shortLabel;
               return (
                 <a
                   key={entry.pageId}
@@ -85,7 +124,7 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
                       : 'text-neutral-300 hover:text-white border-transparent hover:border-amber-400/70'
                   }`}
                 >
-                  {label}
+                  {entry.label}
                 </a>
               );
             })}
@@ -98,6 +137,15 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
                 href={config.primaryBtnUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  onTrackClick?.({
+                    pageId: config.pageId,
+                    buttonKey: 'primary_cta',
+                    label: config.primaryBtnText || 'Contacto',
+                    platform: config.ctaStyle,
+                    url: config.primaryBtnUrl,
+                  });
+                }}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${getHeaderCtaClasses(
                   config.ctaStyle,
                 )}`}
@@ -137,9 +185,8 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
       {mobileMenuOpen && (
         <div className="md:hidden border-t border-neutral-800 bg-neutral-950 px-5 py-4">
           <nav className="flex flex-col space-y-1" aria-label="Navegación móvil">
-            {PAGE_DIRECTORY.map((entry) => {
+            {mobileNavEntries.map((entry) => {
               const active = entry.slug === currentSlug;
-              const label = pages[entry.pageId]?.navLabel?.trim() || entry.shortLabel;
               return (
                 <a
                   key={entry.pageId}
@@ -152,7 +199,7 @@ export const EditorialNavbar: React.FC<EditorialNavbarProps> = ({
                       : 'text-neutral-300 hover:bg-neutral-900/60 hover:text-white'
                   }`}
                 >
-                  <span className="truncate pr-3">{label}</span>
+                  <span className="truncate pr-3">{entry.label}</span>
                   <span className="text-xs text-neutral-500 font-mono shrink-0">{entry.slug}</span>
                 </a>
               );

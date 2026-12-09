@@ -1,24 +1,26 @@
-# Security Specification — Plataforma Editorial & Landings Puebla
+# Security Specification — Plataforma Editorial, Páginas Dinámicas y Contadores de Clics
 
 ## 1. Data Invariants
 
-1. **Public Read Scope (`/pages/{pageId}`)**: Public visitors may only `get` individual page documents whose `pageId` matches `^(home|puebla_landing[1-5])$`. Blanket collection `list` is prohibited for public visitors.
-2. **Strict Admin Write Gate**: Only verified administrators (`request.auth != null && request.auth.token.email_verified == true` and either the bootstrapped admin email or an existing `/admins/{uid}` document) may `create`, `update`, or `delete` documents in `/pages/{pageId}`.
-3. **PII & RBAC Isolation (`/admins/{adminUid}`)**: Admin email addresses are PII and never exposed to other users. Only the admin reading their own record (`request.auth.uid == adminUid`) or the bootstrapped admin may read `/admins/{adminUid}`. Self-promotion to admin is strictly forbidden.
-4. **Immutable Fields & Temporal Integrity**: `pageId`, `slug`, and `createdAt` are immutable after creation. `createdAt` (on create) and `updatedAt` (on create and update) MUST equal `request.time`.
-5. **Volumetric & Schema Guardrails**: Every string field enforces strict `.size()` limits matching `firebase-blueprint.json`. `socialLinks` is capped at `<= 8` items with shape validation. No extra shadow fields are permitted (`hasOnly`).
+1. **Public Read Scope (`/pages/{pageId}` & `/site/directory`)**: Public visitors may only `get` individual page documents whose `pageId` matches `^(home|puebla_[a-z0-9][a-z0-9\-]{0,31})$`, and may only `get` `/site/directory`. Blanket collection `list` on `/pages` is restricted strictly to the verified admin (`humanlabs002@gmail.com`).
+2. **Strict Admin Write Gate**: Only the verified administrator (`request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'humanlabs002@gmail.com'`) may `create`, `update`, or `delete` documents in `/pages/{pageId}`, `/site/{docId}`, and `/admins/{adminUid}`.
+3. **Click Counter Privacy & Atomic Increment (`/clickCounters/{counterId}`)**:
+   - **Read/List/Delete/Reset**: Strictly restricted to `isAdmin()`. Public visitors and non-admin signed-in users CANNOT read, list, reset, decrement, or delete any counter.
+   - **Public Increment**: Public visitors may only initialize a missing counter with `count == 1` (`create`) or atomically increment an existing counter by exactly `+1` (`incoming().count == existing().count + 1` on `update`), with strict `affectedKeys().hasOnly(...)` and immutable `counterId`, `pageId`, `buttonKey`, `createdAt`.
+4. **Immutable Fields & Temporal Integrity**: `pageId`, `slug`, and `createdAt` on pages, and `counterId`, `pageId`, `buttonKey`, and `createdAt` on click counters are immutable after creation. Server timestamps (`request.time`) are enforced on `createdAt` and `updatedAt`.
+5. **Volumetric & Schema Guardrails**: Every string enforces `.size()` limits verbatim from `firebase-blueprint.json`. `socialLinks` <= 8, `galleryImages` <= 12 (each `{ url, caption, linkUrl }`), `customPages` <= 40. No shadow fields permitted (`hasOnly`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 
-1. **Unauthenticated Write**: Anonymous visitor tries `setDoc(/pages/home, validPayload)`.
-2. **Non-Admin Authenticated Write**: Regular signed-in user tries `updateDoc(/pages/puebla_landing1, { title: "Hacked" })`.
-3. **Unverified Email Spoof**: Attacker signs in with `email == "humanlabs002@gmail.com"` and `email_verified == false` and attempts to write `/pages/home`.
-4. **Shadow Field Injection**: Admin sends all valid fields plus `"isSuperAdmin": true` to `/pages/home`.
-5. **Invalid Document ID Poisoning**: Admin attempts to create `/pages/../../etc/passwd` or a 200-char ID or `/pages/puebla_landing99`.
-6. **Value Poisoning (Oversized String)**: Admin tries to update `subtitle` with a 2,000-character string exceeding `maxLength: 600`.
-7. **Invalid Enum Value**: Admin sends `ctaStyle: "rainbow"` (not in `['whatsapp', 'amber', 'obsidian', 'telegram']`).
-8. **Identity Spoofing on `updatedBy`**: Admin sets `updatedBy: "different-uid"` instead of `request.auth.uid`.
-9. **Immutable Field Tampering**: Admin attempts to modify `createdAt` or `slug` during an `update` on `/pages/puebla_landing2`.
-10. **Forged Client Timestamp**: Admin supplies a backdated client timestamp for `updatedAt` instead of `serverTimestamp()` (`request.time`).
-11. **Unbounded Array / Malformed Array Element**: Admin sends 9 items in `socialLinks` or an invalid string element inside `socialLinks`.
-12. **RBAC Self-Promotion & PII Scraping**: Non-admin tries to create `/admins/{ownUid}` with `{ role: "admin" }` or read `/admins/{otherAdminUid}` or list `/pages`.
+1. **Unauthenticated Page Write**: Anonymous visitor tries `setDoc(/pages/puebla_nueva, validPayload)`.
+2. **Non-Admin Authenticated Write**: Regular signed-in user tries `updateDoc(/pages/home, { title: "Hacked" })`.
+3. **Unverified Email Spoof**: Attacker signs in with `email == "humanlabs002@gmail.com"` and `email_verified == false` and tries to read `/clickCounters/home__primary_cta` or write `/pages/home`.
+4. **Public Click Counter Snooping**: Unauthenticated visitor or non-admin attempts `getDoc(/clickCounters/home__primary_cta)` or `getDocs(/clickCounters)`.
+5. **Public Click Counter Reset / Decrement**: Unauthenticated visitor tries `updateDoc(/clickCounters/home__primary_cta, { count: 0 })` or `{ count: existing - 1 }`.
+6. **Click Counter Inflation Attack**: Unauthenticated visitor tries `setDoc(/clickCounters/home__primary_cta, { count: 500 })` or `updateDoc` with `count: existing + 10`.
+7. **Shadow Field Injection**: Admin or visitor sends `"isSuperAdmin": true` on `/pages/home`, `/site/directory`, or `/clickCounters/home__primary_cta`.
+8. **Invalid Document ID Poisoning**: Attempts to access `/pages/../../etc/passwd`, `/site/other`, or `/clickCounters/invalid!!id`.
+9. **Oversized String / Value Poisoning**: Sending a 2,000-char `subtitle`, a 500-char gallery `linkUrl`, or invalid `buttonKey: "hack"`.
+10. **Immutable Field Tampering**: Trying to change `pageId`, `slug`, `createdAt` on `/pages/*` or `buttonKey`/`pageId` on `/clickCounters/*`.
+11. **Forged Client Timestamp**: Supplying a backdated timestamp instead of `request.time` for `updatedAt` or `createdAt`.
+12. **RBAC Self-Promotion & Directory Tampering**: Non-admin attempts to write `/admins/{uid}` or `/site/directory`.

@@ -2,19 +2,19 @@
   "entities": {
     "PageConfig": {
       "title": "PageConfig",
-      "description": "Customizable configuration for the presentation homepage and the five Puebla landing pages.",
+      "description": "Customizable configuration for the presentation homepage, the five Puebla landing pages, and any admin-created custom pages.",
       "type": "object",
       "properties": {
         "pageId": {
           "type": "string",
-          "maxLength": 32,
-          "pattern": "^(home|puebla_landing[1-5])$",
-          "description": "Fixed identifier matching the Firestore document ID."
+          "maxLength": 40,
+          "pattern": "^(home|puebla_[a-z0-9][a-z0-9\\-]{0,31})$",
+          "description": "Identifier matching the Firestore document ID."
         },
         "slug": {
           "type": "string",
           "maxLength": 40,
-          "pattern": "^(/|/puebla/landing[1-5])$",
+          "pattern": "^(/|/puebla/[a-z0-9][a-z0-9\\-]{0,31})$",
           "description": "URL path for this page."
         },
         "seoTitle": {
@@ -25,7 +25,11 @@
         "navLabel": {
           "type": "string",
           "maxLength": 32,
-          "description": "Editable navigation menu label for this page (e.g. Landing 1)."
+          "description": "Editable navigation menu label for this page."
+        },
+        "showInNav": {
+          "type": "boolean",
+          "description": "Whether this page appears in the top navigation bar."
         },
         "brandHeader": {
           "type": "string",
@@ -117,7 +121,7 @@
         },
         "galleryImages": {
           "type": "array",
-          "description": "Bounded list of up to 12 gallery photos ({ url, caption })."
+          "description": "Bounded list of up to 12 gallery photos ({ url, caption, linkUrl })."
         },
         "updatedBy": {
           "type": "string",
@@ -140,6 +144,7 @@
         "slug",
         "seoTitle",
         "navLabel",
+        "showInNav",
         "brandHeader",
         "heroImage",
         "issueTag",
@@ -160,6 +165,98 @@
         "galleryTitle",
         "galleryImages",
         "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteDirectory": {
+      "title": "SiteDirectory",
+      "description": "Publicly readable directory manifest listing admin-created custom pages so navigation and links resolve without scanning the pages collection.",
+      "type": "object",
+      "properties": {
+        "customPages": {
+          "type": "array",
+          "description": "Bounded list of up to 40 custom page summaries ({ pageId, slug, navLabel, showInNav })."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the verified admin who last updated the directory."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": ["customPages", "updatedBy", "updatedAt"]
+    },
+    "ClickCounter": {
+      "title": "ClickCounter",
+      "description": "Per-button click counter for WhatsApp, Instagram, Telegram, and configurable CTA links. Increment-only (+1) for public visitors; read and manual reset strictly restricted to the verified admin.",
+      "type": "object",
+      "properties": {
+        "counterId": {
+          "type": "string",
+          "maxLength": 96,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]{2,95}$",
+          "description": "Deterministic ID formatted as <pageId>__<buttonKey>."
+        },
+        "pageId": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^(home|puebla_[a-z0-9][a-z0-9\\-]{0,31})$",
+          "description": "Identifier of the page where the button lives."
+        },
+        "buttonKey": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^(primary_cta|secondary_link|social_[0-7])$",
+          "description": "Button slot identifier within the page."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Display label of the tracked link button."
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Platform identifier (whatsapp, instagram, telegram, amber, web, etc.)."
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Target URL configured on the button at the time of click."
+        },
+        "count": {
+          "type": "integer",
+          "description": "Total recorded clicks since creation or last manual admin reset."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest click or admin reset."
+        },
+        "lastResetAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of the last manual admin reset."
+        }
+      },
+      "required": [
+        "counterId",
+        "pageId",
+        "buttonKey",
+        "label",
+        "platform",
+        "url",
+        "count",
         "createdAt",
         "updatedAt"
       ]
@@ -200,13 +297,25 @@
       "schema": {
         "$ref": "#/entities/PageConfig"
       },
-      "description": "Publicly readable (single-doc get) editorial page configurations for home and puebla_landing1..5. Strictly admin-writable."
+      "description": "Publicly readable (single-doc get) editorial page configurations for home, puebla_landing1..5, and admin-created custom pages. Strictly admin-writable."
+    },
+    "/site/{docId}": {
+      "schema": {
+        "$ref": "#/entities/SiteDirectory"
+      },
+      "description": "Publicly readable (single-doc get for docId == 'directory') manifest of custom admin-created pages. Strictly admin-writable."
+    },
+    "/clickCounters/{counterId}": {
+      "schema": {
+        "$ref": "#/entities/ClickCounter"
+      },
+      "description": "Private admin-readable click statistics per button. Public visitors may only atomically increment count by +1; only verified admin may read, reset to 0, or delete."
     },
     "/admins/{adminUid}": {
       "schema": {
         "$ref": "#/entities/AdminRecord"
       },
-      "description": "Private admin RBAC registry. Never publicly readable; only self-read or bootstrapped-admin managed."
+      "description": "Private admin RBAC registry. Never publicly readable; only verified admin managed."
     }
   }
 }

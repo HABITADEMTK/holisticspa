@@ -2,12 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from './firebase';
 import {
+  createDefaultCustomPage,
   DEFAULT_PAGES,
   getSlugForPageId,
+  isCorePageId,
   resolvePageIdFromPath,
 } from './data/defaultPages';
-import { fetchAllPageConfigs } from './services/pagesService';
-import { PageConfig, PageId, PageSlug } from './types/pages';
+import { fetchAllSiteData, fetchPageConfig } from './services/pagesService';
+import { trackButtonClick } from './services/analyticsService';
+import {
+  ClickTrackEvent,
+  CustomPageSummary,
+  PageConfig,
+  PageId,
+  PageSlug,
+} from './types/pages';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EditorialHeroPage } from './components/EditorialHeroPage';
 import { AdminEditorModal } from './components/AdminEditorModal';
@@ -19,6 +28,7 @@ function AppShell() {
   const [pages, setPages] = useState<Record<PageId, PageConfig>>(() => ({
     ...DEFAULT_PAGES,
   }));
+  const [customPages, setCustomPages] = useState<CustomPageSummary[]>([]);
   const [loadingPage, setLoadingPage] = useState<boolean>(true);
   const [adminOpen, setAdminOpen] = useState<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
@@ -54,14 +64,15 @@ function AppShell() {
     return () => window.removeEventListener('keydown', handleShortcut);
   }, []);
 
-  // Fetch all 6 page configs on startup so custom nav labels are immediately reflected everywhere
+  // Fetch core pages + custom pages directory on startup
   useEffect(() => {
     let active = true;
     setLoadingPage(true);
-    fetchAllPageConfigs()
-      .then((loaded) => {
+    fetchAllSiteData(currentPageId)
+      .then(({ pages: loadedPages, customPages: loadedCustom }) => {
         if (!active) return;
-        setPages(loaded);
+        setPages((prev) => ({ ...prev, ...loadedPages }));
+        setCustomPages(loadedCustom);
       })
       .catch(() => {
         // Fallback smoothly to default copy if network/rules are unavailable
@@ -75,29 +86,89 @@ function AppShell() {
     };
   }, []);
 
-  const currentConfig = pages[currentPageId] || DEFAULT_PAGES[currentPageId];
+  // If navigating to a deep-linked custom page not yet in state, fetch it on demand
+  useEffect(() => {
+    if (pages[currentPageId] || isCorePageId(currentPageId)) return;
+    let active = true;
+    setLoadingPage(true);
+    fetchPageConfig(currentPageId)
+      .then((loaded) => {
+        if (!active) return;
+        if (loaded) {
+          setPages((prev) => ({ ...prev, [loaded.pageId]: loaded }));
+        }
+      })
+      .catch(() => {
+        // Keep fallback
+      })
+      .finally(() => {
+        if (active) setLoadingPage(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentPageId, pages]);
+
+  const currentConfig: PageConfig =
+    pages[currentPageId] ||
+    (isCorePageId(currentPageId)
+      ? DEFAULT_PAGES[currentPageId]
+      : createDefaultCustomPage(currentPageId));
   const currentSlug = getSlugForPageId(currentPageId);
 
   // Synchronize browser document title with current page SEO title
   useEffect(() => {
-    document.title = currentConfig.seoTitle || 'Puebla Editorial';
+    document.title = currentConfig.seoTitle || 'Holistic Spa';
   }, [currentConfig.seoTitle]);
 
   const handleNavigate = useCallback((slug: PageSlug) => {
     const nextId = resolvePageIdFromPath(slug);
-    if (window.location.pathname !== slug) {
-      window.history.pushState({}, '', slug);
+    const normalizedSlug = getSlugForPageId(nextId);
+    if (window.location.pathname !== normalizedSlug) {
+      window.history.pushState({}, '', normalizedSlug);
     }
     setCurrentPageId(nextId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handlePageSaved = useCallback((updated: PageConfig) => {
-    setPages((prev) => ({ ...prev, [updated.pageId]: updated }));
-  }, []);
+  const handlePageSaved = useCallback(
+    (updated: PageConfig, nextCustomPages?: CustomPageSummary[]) => {
+      setPages((prev) => ({ ...prev, [updated.pageId]: updated }));
+      if (nextCustomPages) {
+        setCustomPages(nextCustomPages);
+      }
+    },
+    [],
+  );
 
-  const handleAllPagesLoaded = useCallback((loaded: Record<PageId, PageConfig>) => {
-    setPages(loaded);
+  const handlePageDeleted = useCallback(
+    (deletedPageId: PageId, nextCustomPages: CustomPageSummary[]) => {
+      setPages((prev) => {
+        const next = { ...prev };
+        delete next[deletedPageId];
+        return next;
+      });
+      setCustomPages(nextCustomPages);
+      if (currentPageId === deletedPageId) {
+        if (window.location.pathname !== '/') {
+          window.history.pushState({}, '', '/');
+        }
+        setCurrentPageId('home');
+      }
+    },
+    [currentPageId],
+  );
+
+  const handleAllSiteDataLoaded = useCallback(
+    (loadedPages: Record<PageId, PageConfig>, loadedCustom: CustomPageSummary[]) => {
+      setPages((prev) => ({ ...prev, ...loadedPages }));
+      setCustomPages(loadedCustom);
+    },
+    [],
+  );
+
+  const handleTrackClick = useCallback((event: ClickTrackEvent) => {
+    void trackButtonClick(event);
   }, []);
 
   return (
@@ -105,21 +176,25 @@ function AppShell() {
       <EditorialHeroPage
         config={currentConfig}
         pages={pages}
+        customPages={customPages}
         currentSlug={currentSlug}
         loading={loadingPage}
         onNavigate={handleNavigate}
         onOpenAdmin={() => setAdminOpen(true)}
+        onTrackClick={handleTrackClick}
       />
 
       <AdminEditorModal
         isOpen={adminOpen}
         initialPageId={currentPageId}
         pages={pages}
+        customPages={customPages}
         user={user}
         authReady={authReady}
         onClose={() => setAdminOpen(false)}
         onPageSaved={handlePageSaved}
-        onAllPagesLoaded={handleAllPagesLoaded}
+        onPageDeleted={handlePageDeleted}
+        onAllSiteDataLoaded={handleAllSiteDataLoaded}
         onNavigate={handleNavigate}
       />
     </>

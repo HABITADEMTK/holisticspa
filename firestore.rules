@@ -23,8 +23,15 @@ service cloud.firestore {
 
     function isValidPageId(pageId) {
       return isValidId(pageId)
-        && pageId.size() <= 32
-        && pageId.matches('^(home|puebla_landing[1-5])$');
+        && pageId.size() <= 40
+        && pageId.matches('^(home|puebla_[a-z0-9][a-z0-9\\-]{0,31})$');
+    }
+
+    function isValidCounterId(counterId) {
+      return isValidId(counterId)
+        && counterId.size() >= 3
+        && counterId.size() <= 96
+        && counterId.matches('^[a-z0-9][a-z0-9_\\-]{2,95}$');
     }
 
     function incoming() {
@@ -54,15 +61,16 @@ service cloud.firestore {
 
     function isValidGalleryPhotoItem(item) {
       return item is map
-        && item.keys().hasAll(['url', 'caption'])
-        && item.keys().hasOnly(['url', 'caption'])
+        && item.keys().hasAll(['url', 'caption', 'linkUrl'])
+        && item.keys().hasOnly(['url', 'caption', 'linkUrl'])
         && item.url is string && item.url.size() <= 500
-        && item.caption is string && item.caption.size() <= 120;
+        && item.caption is string && item.caption.size() <= 120
+        && item.linkUrl is string && item.linkUrl.size() <= 300;
     }
 
     function isValidPageConfig(data, pageId) {
       return data.keys().hasAll([
-          'pageId', 'slug', 'seoTitle', 'navLabel', 'brandHeader', 'heroImage',
+          'pageId', 'slug', 'seoTitle', 'navLabel', 'showInNav', 'brandHeader', 'heroImage',
           'issueTag', 'title', 'brandTag', 'loungeTag', 'subtitle',
           'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
           'secondaryLinkText', 'secondaryLinkUrl', 'footerNote',
@@ -70,7 +78,7 @@ service cloud.firestore {
           'galleryImages', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'pageId', 'slug', 'seoTitle', 'navLabel', 'brandHeader', 'heroImage',
+          'pageId', 'slug', 'seoTitle', 'navLabel', 'showInNav', 'brandHeader', 'heroImage',
           'issueTag', 'title', 'brandTag', 'loungeTag', 'subtitle',
           'primaryBtnText', 'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle',
           'secondaryLinkText', 'secondaryLinkUrl', 'footerNote',
@@ -78,9 +86,10 @@ service cloud.firestore {
           'galleryImages', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.pageId is string && data.pageId == pageId && isValidPageId(data.pageId)
-        && data.slug is string && data.slug.size() <= 40 && data.slug.matches('^(/|/puebla/landing[1-5])$')
+        && data.slug is string && data.slug.size() <= 40 && data.slug.matches('^(/|/puebla/[a-z0-9][a-z0-9\\-]{0,31})$')
         && data.seoTitle is string && data.seoTitle.size() <= 120
         && data.navLabel is string && data.navLabel.size() <= 32
+        && data.showInNav is bool
         && data.brandHeader is string && data.brandHeader.size() <= 60
         && data.heroImage is string && data.heroImage.size() <= 500
         && data.issueTag is string && data.issueTag.size() <= 80
@@ -108,6 +117,48 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCustomPageSummary(item) {
+      return item is map
+        && item.keys().hasAll(['pageId', 'slug', 'navLabel', 'showInNav'])
+        && item.keys().hasOnly(['pageId', 'slug', 'navLabel', 'showInNav'])
+        && item.pageId is string && isValidPageId(item.pageId) && item.pageId != 'home'
+        && item.slug is string && item.slug.size() <= 40 && item.slug.matches('^/puebla/[a-z0-9][a-z0-9\\-]{0,31}$')
+        && item.navLabel is string && item.navLabel.size() <= 32
+        && item.showInNav is bool;
+    }
+
+    function isValidSiteDirectory(data) {
+      return data.keys().hasAll(['customPages', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['customPages', 'updatedBy', 'updatedAt'])
+        && data.customPages is list && data.customPages.size() <= 40
+        && (data.customPages.size() == 0 || isValidCustomPageSummary(data.customPages[0]))
+        && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClickCounter(data, counterId) {
+      return data.keys().hasAll([
+          'counterId', 'pageId', 'buttonKey', 'label', 'platform', 'url',
+          'count', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'counterId', 'pageId', 'buttonKey', 'label', 'platform', 'url',
+          'count', 'createdAt', 'updatedAt', 'lastResetAt'
+        ])
+        && data.counterId is string && data.counterId == counterId && isValidCounterId(data.counterId)
+        && data.pageId is string && isValidPageId(data.pageId)
+        && data.buttonKey is string && data.buttonKey.size() <= 32
+        && data.buttonKey.matches('^(primary_cta|secondary_link|social_[0-7])$')
+        && data.counterId == data.pageId + '__' + data.buttonKey
+        && data.label is string && data.label.size() <= 80
+        && data.platform is string && data.platform.size() <= 30
+        && data.url is string && data.url.size() <= 300
+        && data.count is int && data.count >= 0 && data.count <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('lastResetAt' in data) || data.lastResetAt is timestamp);
+    }
+
     function isValidAdminRecord(data, adminUid) {
       return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
         && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
@@ -120,7 +171,7 @@ service cloud.firestore {
     // --- Collection: /pages/{pageId} ---
     match /pages/{pageId} {
       allow get: if isValidPageId(pageId);
-      allow list: if false;
+      allow list: if isAdmin() && resource.data.pageId is string;
 
       allow create: if isVerifiedUser()
         && isValidPageId(pageId)
@@ -139,7 +190,7 @@ service cloud.firestore {
         && (
           isAdmin()
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'seoTitle', 'navLabel', 'brandHeader', 'heroImage', 'issueTag', 'title',
+            'seoTitle', 'navLabel', 'showInNav', 'brandHeader', 'heroImage', 'issueTag', 'title',
             'brandTag', 'loungeTag', 'subtitle', 'primaryBtnText',
             'primaryBtnSub', 'primaryBtnUrl', 'ctaStyle', 'secondaryLinkText',
             'secondaryLinkUrl', 'footerNote', 'showSocialBar', 'socialLinks',
@@ -150,6 +201,80 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidPageId(pageId)
         && isAdmin();
+    }
+
+    // --- Collection: /site/{docId} ---
+    match /site/{docId} {
+      allow get: if isValidId(docId) && docId == 'directory';
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(docId) && docId == 'directory'
+        && isValidSiteDirectory(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(docId) && docId == 'directory'
+        && isValidSiteDirectory(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'customPages', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(docId) && docId == 'directory'
+        && isAdmin();
+    }
+
+    // --- Collection: /clickCounters/{counterId} ---
+    // Read, list, manual reset to 0, and delete are strictly admin-only.
+    // Public visitors may only initialize count to 1 or atomically increment by +1.
+    match /clickCounters/{counterId} {
+      allow get: if isAdmin() && isValidCounterId(counterId);
+      allow list: if isAdmin() && resource.data.pageId is string;
+
+      allow create: if isValidCounterId(counterId)
+        && isValidClickCounter(incoming(), counterId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('lastResetAt' in incoming())
+        && (
+          incoming().count == 1
+          || (isAdmin() && incoming().count == 0)
+        );
+
+      allow update: if isValidCounterId(counterId)
+        && isValidClickCounter(incoming(), counterId)
+        && incoming().counterId == existing().counterId
+        && incoming().pageId == existing().pageId
+        && incoming().buttonKey == existing().buttonKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin manual reset to 0
+          (
+            isAdmin()
+            && incoming().count == 0
+            && incoming().lastResetAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'count', 'updatedAt', 'lastResetAt'
+            ])
+          )
+          ||
+          // Tier 2: Public atomic +1 click increment
+          (
+            incoming().count == existing().count + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'count', 'label', 'platform', 'url', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidCounterId(counterId);
     }
 
     // --- Collection: /admins/{adminUid} ---
