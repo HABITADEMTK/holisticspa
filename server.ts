@@ -119,8 +119,53 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, mode: isProd ? 'production' : 'development' });
 });
 
-async function setupFrontend() {
-  if (!isProd) {
+function startListening() {
+  const server = isNamedPipe
+    ? app.listen(PORT as string, () => {
+        console.log(`Server listening on socket ${PORT}`);
+      })
+    : app.listen(PORT as number, '0.0.0.0', () => {
+        console.log(
+          `Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'dev'})`,
+        );
+      });
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
+      console.log(`Port ${PORT} already managed externally.`);
+      return;
+    }
+    console.error('Server error:', err);
+  });
+}
+
+if (isProd) {
+  // 100% synchronous production setup (ZERO top-level await for Hostinger/Passenger require(esm))
+  const distPath = findDistPath();
+  const publicPath = findPublicPath();
+
+  app.use(express.static(distPath, { maxAge: '1d' }));
+  if (fs.existsSync(publicPath)) {
+    app.use(express.static(publicPath, { maxAge: '1d' }));
+  }
+
+  app.get('*', (req, res) => {
+    if (req.path.startsWith('/api/')) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const indexFile = path.join(distPath, 'index.html');
+    if (fs.existsSync(indexFile)) {
+      res.sendFile(indexFile);
+    } else {
+      res.status(503).send('Build pendiente: ejecuta npm run build.');
+    }
+  });
+
+  startListening();
+} else {
+  // Development mode with Vite middleware (no top-level await)
+  void (async () => {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -128,7 +173,6 @@ async function setupFrontend() {
     });
     app.use(vite.middlewares);
 
-    // Fallback for client routes (/puebla/landing1..5)
     app.use('*', async (req, res, next) => {
       if (req.originalUrl.startsWith('/api/')) {
         next();
@@ -144,47 +188,10 @@ async function setupFrontend() {
         next(e);
       }
     });
-  } else {
-    const distPath = findDistPath();
-    const publicPath = findPublicPath();
 
-    app.use(express.static(distPath, { maxAge: '1d' }));
-    if (fs.existsSync(publicPath)) {
-      app.use(express.static(publicPath, { maxAge: '1d' }));
-    }
-
-    app.get('*', (req, res) => {
-      if (req.path.startsWith('/api/')) {
-        res.status(404).json({ error: 'Not found' });
-        return;
-      }
-      const indexFile = path.join(distPath, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
-      } else {
-        res.status(503).send('Build pendiente: ejecuta npm run build.');
-      }
-    });
-  }
+    startListening();
+  })();
 }
-
-await setupFrontend();
-
-const server = isNamedPipe
-  ? app.listen(PORT as string, () => {
-      console.log(`Server listening on socket ${PORT}`);
-    })
-  : app.listen(PORT as number, '0.0.0.0', () => {
-      console.log(`Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'dev'})`);
-    });
-
-server.on('error', (err: NodeJS.ErrnoException) => {
-  if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
-    console.log(`Port ${PORT} already managed externally.`);
-    return;
-  }
-  console.error('Server error:', err);
-});
 
 export default app;
 export { app };
