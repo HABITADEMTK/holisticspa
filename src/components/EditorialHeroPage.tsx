@@ -132,7 +132,7 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
               referrerPolicy="no-referrer"
               draggable={false}
               onError={() => setImageError(true)}
-              className="absolute inset-0 w-full h-full object-cover object-center sm:object-top brightness-95 select-none pointer-events-none transition-opacity duration-500"
+              className="absolute inset-0 w-full h-full object-cover object-center sm:object-top select-none pointer-events-none transition-opacity duration-500"
             />
           ) : (
             <div
@@ -141,14 +141,10 @@ export const EditorialHeroPage: React.FC<EditorialHeroPageProps> = ({
             />
           )}
 
-          {/* Measured Contrast Scrims for WCAG AA legibility over any cover photo */}
+          {/* Subtle Editorial Contrast Gradient (45% max to 10% min opacity) */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-neutral-950/45 to-neutral-950/20"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-r from-neutral-950/95 via-neutral-950/60 to-transparent"
+            className="absolute inset-0 bg-gradient-to-tr from-neutral-950/45 via-neutral-950/25 to-neutral-950/10"
           />
 
           {/* Editorial Content Container */}

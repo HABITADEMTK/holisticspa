@@ -2427,8 +2427,7 @@ export const AdminEditorModal: React.FC<AdminEditorModalProps> = ({
                             <ImageIcon className="w-8 h-8 text-neutral-700" />
                           </div>
                         )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-neutral-950/55 to-neutral-950/20" />
-                        <div className="absolute inset-0 bg-gradient-to-r from-neutral-950/90 via-neutral-950/45 to-transparent" />
+                        <div className="absolute inset-0 bg-gradient-to-tr from-neutral-950/45 via-neutral-950/25 to-neutral-950/10" />
 
                         <div className="relative z-10 p-5 space-y-2.5 w-full">
                           {draft.issueTag ? (
